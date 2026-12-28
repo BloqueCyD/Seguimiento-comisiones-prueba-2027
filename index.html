@@ -57,6 +57,7 @@ main{padding-block:28px 64px}main>*+*{margin-top:28px}
 .reu{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:16px;padding:16px 0;border-bottom:1px solid var(--line);text-decoration:none;align-items:start}.reu:hover h3{text-decoration:underline}
 .fec b{display:block;font-size:30px;line-height:1;font-weight:900}.fec{font-size:14px}
 .reu ul{margin:6px 0 0;padding-left:18px;font-size:14px;color:var(--sub)}
+.suelta{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:18px;border:2px dashed var(--line);border-radius:4px;background:var(--bg)}.suelta.on{border-color:var(--pri);background:var(--soft)}.suelta b{font-size:17px}.suelta label{display:inline-flex;position:relative}.suelta input{position:absolute;width:1px;min-height:1px;height:1px;opacity:0;padding:0}.suelta label:focus-within{outline:3px solid var(--pri);outline-offset:2px}
 /* reunion */
 .mesa{display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,400px);gap:28px;align-items:start}
 .mesa>div>*+*{margin-top:24px}
@@ -306,49 +307,161 @@ async function guardarPro(o){for(const[e,p]of Object.entries(o)){const v=S.pro[e
 /* ---------- lectura de temarios ---------- */
 const script=u=>new Promise((s,n)=>{if(document.querySelector(`script[src="${u}"]`))return s();const e=document.createElement('script');e.src=u;e.onload=s;e.onerror=()=>{e.remove();n({message:'No se pudo cargar el lector de archivos.'})};document.head.append(e)});
 const CDN='https://cdnjs.cloudflare.com/ajax/libs/';
-async function archivo(f){const n=f.name.toLowerCase();
- if(/\.(txt|csv|md|eml)$/.test(n)||f.type.startsWith('text/'))return{texto:await f.text()};
+/* Los cuadros (Word, PDF, mail) se pasan a texto con una fila por renglón y las celdas separadas por «|»,
+   así un «enter» adentro de una celda no corta nada. */
+const celda=x=>x.replace(/\|/g,'/').replace(/\s+/g,' ').trim(),filaTx=c=>c.some(Boolean)?c.join(' | '):'';
+function deHtml(html){const d=new DOMParser().parseFromString(html,'text/html');d.querySelectorAll('style,script,head,title,template').forEach(x=>x.remove());let o='';
+ const BL=/^(P|DIV|LI|H[1-6]|UL|OL|SECTION|ARTICLE|BLOCKQUOTE|PRE|HEADER|FOOTER|DL|DT|DD|TR|TD|TH|TABLE|TBODY)$/,texto=n=>{let s='';const f=x=>{if(x.nodeType===3)s+=x.data;else if(x.nodeType===1){const b=x.tagName==='BR'||BL.test(x.tagName);if(b)s+=' ';x.childNodes.forEach(f);if(b)s+=' '}};f(n);return celda(s)};
+ const tabla=t=>{const F=[],baja=[];for(const tr of t.rows){const f=[];let j=0;const pone=()=>{while(baja[j]?.n>0){f[j]=baja[j].t;baja[j].n--;j++}};
+   for(const c of tr.cells){pone();const x=texto(c),n=Math.min(c.colSpan||1,40);for(let k=0;k<n;k++,j++){f[j]=k?'':x;if(c.rowSpan>1)baja[j]={n:c.rowSpan-1,t:f[j]}}}pone();F.push(f)}
+  const w=Math.max(...F.map(f=>f.length));return F.map(f=>filaTx(Array.from({length:w},(_,i)=>f[i]||''))).filter(Boolean).join('\n')};
+ const anda=n=>{if(n.nodeType===3){o+=n.data.replace(/\s+/g,' ');return}if(n.nodeType!==1)return;if(n.tagName==='BR'){o+='\n';return}
+  if(n.tagName==='TABLE'&&!n.querySelector('table')&&[...n.rows].some(r=>r.cells.length>1)){o+='\n'+tabla(n)+'\n';return}
+  const b=BL.test(n.tagName);if(b)o+='\n';n.childNodes.forEach(anda);if(b)o+='\n'};
+ anda(d.body);return o.replace(/[ \t]*\n[ \t]*/g,'\n').replace(/\n{3,}/g,'\n\n').trim()}
+/* PDF: las líneas dibujadas marcan las celdas; si el cuadro no tiene bordes, se usan las columnas de espacio en blanco. */
+async function rayas(p){const o=await p.getOperatorList(),X=pdfjsLib.OPS,H=[],V=[],[, ,W,A]=p.view,pila=[];let m=[1,0,0,1,0,0],pen=[];
+ const mul=(a,b)=>[a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]],pt=(x,y)=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]];
+ const seg=(a,b)=>{const dx=Math.abs(a[0]-b[0]),dy=Math.abs(a[1]-b[1]);if(dy<1.5&&dx>5)pen.push([H,(a[1]+b[1])/2,Math.min(a[0],b[0]),Math.max(a[0],b[0])]);else if(dx<1.5&&dy>4)pen.push([V,(a[0]+b[0])/2,Math.min(a[1],b[1]),Math.max(a[1],b[1])])};
+ const caja=(a,b)=>{const x0=Math.min(a[0],b[0]),x1=Math.max(a[0],b[0]),y0=Math.min(a[1],b[1]),y1=Math.max(a[1],b[1]),w=x1-x0,h=y1-y0;if(w>W*.8&&h>A*.8)return;
+  if(h<3)return seg([x0,(y0+y1)/2],[x1,(y0+y1)/2]);if(w<3)return seg([(x0+x1)/2,y0],[(x0+x1)/2,y1]);seg([x0,y0],[x1,y0]);seg([x0,y1],[x1,y1]);seg([x0,y0],[x0,y1]);seg([x1,y0],[x1,y1])};
+ const pinta=new Set([X.stroke,X.closeStroke,X.fill,X.eoFill,X.fillStroke,X.eoFillStroke,X.closeFillStroke,X.closeEOFillStroke]);
+ o.fnArray.forEach((f,i)=>{const g=o.argsArray[i];
+  if(f===X.save)pila.push(m);else if(f===X.restore)m=pila.pop()||m;else if(f===X.transform)m=mul(m,g);else if(f===X.paintFormXObjectBegin){pila.push(m);if(g?.[0])m=mul(m,g[0])}else if(f===X.paintFormXObjectEnd)m=pila.pop()||m;
+  else if(f===X.constructPath){let k=0,q=null,ini=null,pts=[],curva=false;const a=g[1],cierra=()=>{if(pts.length===4||pts.length===5){const xs=pts.map(z=>z[0]),ys=pts.map(z=>z[1]);if(!curva&&pts.every(z=>[Math.min(...xs),Math.max(...xs)].some(v=>Math.abs(v-z[0])<.1)&&[Math.min(...ys),Math.max(...ys)].some(v=>Math.abs(v-z[1])<.1))){caja([Math.min(...xs),Math.min(...ys)],[Math.max(...xs),Math.max(...ys)]);pts=[];return}}for(let j=1;j<pts.length;j++)seg(pts[j-1],pts[j]);pts=[]};
+   for(const c of g[0]){if(c===X.moveTo){cierra();q=ini=pt(a[k],a[k+1]);pts=[q];k+=2}else if(c===X.lineTo){q=pt(a[k],a[k+1]);pts.push(q);k+=2}else if(c===X.rectangle){cierra();caja(pt(a[k],a[k+1]),pt(a[k]+a[k+2],a[k+1]+a[k+3]));k+=4}else if(c===X.curveTo){curva=true;k+=6}else if(c===X.curveTo2||c===X.curveTo3){curva=true;k+=4}else if(c===X.closePath&&ini)pts.push(ini)}cierra()}
+  else if(pinta.has(f)){for(const[L,...z]of pen)L.push(z);pen=[]}else if(f===X.endPath)pen=[]});
+ const junta=L=>{L.sort((a,b)=>a[0]-b[0]);let u=null;for(const z of L){if(u!==null&&z[0]-u<2.5)z[0]=u;else u=z[0]}return L};return{H:junta(H),V:junta(V)}}
+async function paginaPdf(p){const{H,V}=await rayas(p),T=(await p.getTextContent()).items.filter(x=>x.str?.trim()).map(x=>({t:x.str,x:x.transform[4],y:x.transform[5],w:x.width,h:Math.abs(x.transform[3])||x.height||10})),cs=new Map,sue=[],sal=[];
+ for(const x of T){const cx=x.x+x.w/2,cy=x.y+x.h*.3;let up=1/0,dn=-1/0,iz=-1/0,de=1/0;
+  for(const[y,a,b]of H)if(a-2<=cx&&b+2>=cx){if(y>cy)up=Math.min(up,y);else dn=Math.max(dn,y)}for(const[q,a,b]of V)if(a-1<=cy&&b+1>=cy){if(q>cx)de=Math.min(de,q);else iz=Math.max(iz,q)}
+  if([up,dn,iz,de].every(isFinite)){const k=[up,dn,iz,de].join();cs.has(k)?cs.get(k).i.push(x):cs.set(k,{up,dn,iz,de,i:[x]})}else sue.push(x)}
+ const SE=new RegExp('^'+REX.source+'$','i');
+ const reng=I=>{const L=[];for(const x of[...I].sort((a,b)=>b.y-a.y)){const l=L.at(-1);if(l&&Math.abs(l.y-x.y)<Math.max(2.5,x.h*.35))l.i.push(x);else L.push({y:x.y,h:x.h,i:[x]})}
+  for(const l of L){l.i.sort((a,b)=>a.x-b.x);l.s=[];for(const x of l.i){const s=l.s.at(-1),g=s?x.x-s.f:0;if(!s||g>(SE.test(s.t.trim())?x.h*.35:Math.max(9,x.h*1.1)))l.s.push({x:x.x,f:x.x+x.w,t:x.t});else{s.t+=(g>x.h*.12&&!/\s$/.test(s.t)&&!/^\s/.test(x.t)?' ':'')+x.t;s.f=x.x+x.w}}l.t=l.s.map(s=>s.t.trim()).join(' ')}return L};
+ /* cuadros con bordes */
+ const tb=[];for(const c of[...cs.values()].sort((a,b)=>b.up-a.up)){const t=tb.at(-1);if(t&&c.up>=t.dn-1){t.c.push(c);t.dn=Math.min(t.dn,c.dn)}else tb.push({up:c.up,dn:c.dn,c:[c]})}
+ for(const t of tb){const X=[...new Set(t.c.map(c=>c.iz))].sort((a,b)=>a-b),Y=[...new Set(t.c.map(c=>c.up))].sort((a,b)=>b-a);if(X.length<2){sue.push(...t.c.flatMap(c=>c.i));continue}
+  for(const c of t.c)c.t=celda(reng(c.i).map(l=>l.t).join(' '));
+  for(const y of Y)sal.push({y,t:filaTx(X.map(x=>t.c.find(c=>c.iz===x&&c.up>=y&&c.dn<y-1)?.t||''))})}
+ /* cuadros sin bordes: columnas alineadas con los expedientes */
+ const L=reng(sue),RX=new RegExp('^\\W*(?:expte\\.?\\s*)?'+REX.source,'i'),anc=L.map((l,i)=>[l,i]).filter(([l])=>l.s.length>1&&l.s.some(s=>RX.test(s.t))),x0=anc[0]?.[0].s.find(s=>RX.test(s.t)).x;let usa=new Set;
+ if(anc.length>1&&anc.filter(([l])=>l.s.some(s=>RX.test(s.t)&&Math.abs(s.x-x0)<15)).length>=anc.length*.7){const C=[];for(const[l]of anc)for(const s of l.s)if(!C.some(c=>Math.abs(c-s.x)<12))C.push(s.x);C.sort((a,b)=>a-b);
+  const col=s=>{let j=0;C.forEach((c,i)=>{if(c<=s.x+12)j=i});return j},es=new Set(anc.map(a=>a[1])),a0=anc[0][1],esC=l=>l.s.length>1&&/\b(exp\w*|sumario|caratula|autor\w*|asunto)\b/.test(norm(l.t))&&!RX.test(l.t),suya=l=>l.s.every(s=>col(s)>0)&&l.s[0].x>=C[0]-12;
+  /* si el texto está centrado en la fila, hay renglones por encima del primer expediente */
+  let h=a0-1;const pr=[];while(h>=0&&!esC(L[h])&&suya(L[h])&&L[h].y-L[h+1].y<L[h].h*1.9){pr.push(h);h--}const cen=pr.length&&(h<0||esC(L[h])||L[h].y-L[h+1].y>L[h].h*1.5);if(!cen)h=a0-1;
+  if(h>=0&&esC(L[h])){const c=C.map(()=>'');for(const s of L[h].s)c[C.reduce((m,x,k)=>Math.abs(x-s.x)<Math.abs(C[m]-s.x)?k:m,0)]+=' '+s.t;usa.add(h);sal.push({y:L[h].y,t:filaTx(c.map(celda))})}
+  const F=anc.map(([l])=>({y:l.y,c:C.map(()=>'')}));let k=-1;
+  for(let i=cen?a0-pr.length:a0;i<L.length;i++){const l=L[i];if(es.has(i))k++;else if(i>a0&&(L[i-1].y-l.y>l.h*2.4||!suya(l)&&!(l.s.length>1&&col(l.s[0])===0))){if(k===F.length-1)break;continue}
+   const r=cen&&!es.has(i)?F.reduce((m,x)=>Math.abs(x.y-l.y)<Math.abs(m.y-l.y)?x:m):F[Math.max(k,0)];for(const s of l.s)r.c[col(s)]+=' '+s.t;usa.add(i)}
+  for(const x of F)sal.push({y:x.y,t:filaTx(x.c.map(celda))})}
+ L.forEach((l,i)=>{if(!usa.has(i))sal.push({y:l.y,t:l.t})});
+ return sal.sort((a,b)=>b.y-a.y).map(x=>x.t).filter(Boolean).join('\n')}
+async function archivo(f){const n=f.name.toLowerCase(),pocos=new Uint8Array(await f.slice(0,8).arrayBuffer()),ini=String.fromCharCode(...pocos);
  if(f.type.startsWith('image/'))return{texto:'',imgs:[f]};
- if(n.endsWith('.docx')){await script(CDN+'mammoth/1.6.0/mammoth.browser.min.js');return{texto:(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}}
- if(n.endsWith('.pdf')||f.type==='application/pdf'){await script(CDN+'pdf.js/3.11.174/pdf.min.js');await script(CDN+'pdf.js/3.11.174/pdf.worker.min.js');
-  const d=await pdfjsLib.getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise;let t='';
-  for(let i=1;i<=d.numPages;i++){const c=await(await d.getPage(i)).getTextContent();let y=null;for(const x of c.items){if(y!==null&&Math.abs(x.transform[5]-y)>3)t+='\n';t+=x.str+(x.hasEOL?'\n':'');y=x.hasEOL?null:x.transform[5]}t+='\n\n'}
-  if(t.replace(/\s/g,'').length>60)return{texto:t.replace(/\n{3,}/g,'\n\n')};
+ if(ini.startsWith('PK')&&!/\.(xlsx|pptx|zip)$/.test(n)){await script(CDN+'mammoth/1.6.0/mammoth.browser.min.js');let h;try{h=(await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()},{convertImage:mammoth.images.imgElement(()=>Promise.resolve({src:''}))})).value}catch{throw{message:'No se pudo abrir ese Word. Abrilo, guardalo de nuevo como .docx y volvé a elegirlo; o copiá y pegá el contenido.'}}
+  const t=deHtml(h);if(!t)throw{message:'Ese Word no tiene texto: puede ser una imagen pegada. Copiá el temario desde el mail o pedilo en PDF.'};return{texto:t}}
+ if(ini.startsWith('%PDF')){await script(CDN+'pdf.js/3.11.174/pdf.min.js');await script(CDN+'pdf.js/3.11.174/pdf.worker.min.js');
+  let d;try{d=await pdfjsLib.getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise}catch(e){throw{message:e?.name==='PasswordException'?'El PDF tiene contraseña. Guardá una copia sin contraseña o pegá el texto.':'No se pudo abrir ese PDF: puede estar dañado. Probá con otra copia o pegá el texto.'}}let t='';
+  for(let i=1;i<=d.numPages;i++)t+=await paginaPdf(await d.getPage(i))+'\n';
+  if(t.replace(/\s/g,'').length>60)return{texto:t.trim()};
   const mx=info?.claude?15:0;if(!mx)throw{message:'El PDF es una imagen escaneada. Para leerlo hace falta activar la lectura con Claude (está en las instrucciones); si no, pegá el texto del temario.'};
   if(d.numPages>mx)throw{message:`El PDF es una imagen de ${d.numPages} páginas y se pueden leer hasta ${mx}. Dividilo o pegá el texto.`};
   const imgs=[];for(let i=1;i<=d.numPages;i++){const p=await d.getPage(i),v=p.getViewport({scale:1.8}),c=document.createElement('canvas');c.width=v.width;c.height=v.height;await p.render({canvasContext:c.getContext('2d'),viewport:v}).promise;imgs.push(await new Promise(r=>c.toBlob(r,'image/jpeg',.88)))}
   return{texto:'',imgs}}
- throw{message:'Formato no admitido. Usá PDF, Word (.docx), texto o imagen; o pegá el temario.'}}
-/* Lector propio: recorre el temario renglón por renglón. */
+ if(pocos[0]===0xD0&&pocos[1]===0xCF||ini.startsWith('{\\rtf'))throw{message:'Ese archivo es de un formato viejo de Word (.doc o .rtf). Abrilo y usá «Guardar como» .docx, o copiá y pegá el contenido: los cuadros pegados también se leen.'};
+ if(/\.(txt|csv|md|eml|html?|doc)$/.test(n)||f.type.startsWith('text/')){const t=await f.text();return{texto:/<(html|table|body)\b/i.test(t.slice(0,5000))?deHtml(t):t}}
+ throw{message:'Formato no admitido. Usá PDF o Word (.docx); o copiá y pegá el temario.'}}
 const MESES='enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split(' ');
 function fechaDe(t){let m=/(?<!\d)(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})(?!\d)/.exec(t);if(m&&+m[2]<13&&+m[1]<32)return`${m[3].length===2?'20'+m[3]:m[3]}-${dos(m[2])}-${dos(m[1])}`;
  m=new RegExp('(\\d{1,2})(?:º|°)?\\s+de\\s+('+MESES.join('|')+'|setiembre)(?:\\s+(?:de\\s+|del\\s+)?(\\d{4}))?','i').exec(t);if(!m)return'';
  const k=m[2].toLowerCase()==='setiembre'?8:MESES.indexOf(m[2].toLowerCase());return`${m[3]||new Date().getFullYear()}-${dos(k+1)}-${dos(m[1])}`}
-function horaDe(t){t=t.replace(/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}/g,' ');const m=/(?<!\d)([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d)/.exec(t)||/(?<!\d)([01]?\d|2[0-3])()\s*(?:hs?\b|horas)/i.exec(t);return m?dos(m[1])+':'+(m[2]||'00'):''}
+function horaDe(t){t=t.replace(/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}/g,' ');const m=/(?<!\d)([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d)/.exec(t)||/(?<!\d)([01]?\d|2[0-3])()\s*(?:hs?\b|horas)/i.exec(t)||/\bhora(?:rio)?(?: de citaci[oó]n)?\s*:?\s*([01]?\d|2[0-3])()(?!\d)/i.exec(t);return m?dos(m[1])+':'+(m[2]||'00'):''}
 function comisDe(l){let t=' '+norm(l)+' ';const o=[];
  const N=Object.entries(S.com).flatMap(([s,c])=>[[s,norm(c.nombre)],[s,norm(c.corto)]]).sort((a,b)=>b[1].length-a[1].length);
  for(const[s,n]of N){const i=t.indexOf(' '+n+' ');if(i<0)continue;if(!o.some(x=>x[0]===s))o.push([s,i]);t=t.replace(' '+n+' ',' '+'#'.repeat(n.length)+' ')}
  return{l:o.sort((a,b)=>a[1]-b[1]).map(x=>x[0]),resto:t.replace(/#+/g,' ').replace(/\b(comision(es)?|de|del|la|las|los|y|e|reunion|conjunta|junta|asesores|diputad[oa]s|temario|orden|dia|con|en|para|convocatoria|citacion|plenario|fecha|hora|hs|h|lunes|martes|miercoles|jueves|viernes|salon|\d+)\b/g,' ').trim().split(/\s+/).filter(Boolean).length}}
-function leerLocal(t){const L=t.replace(/\r/g,'').split('\n').map(x=>x.replace(/\s+/g,' ').trim()),rs=[];let r,it,fin=false;
- const abrir=()=>{r={cab:[],comisiones:[],items:[]};it=null;fin=false;rs.push(r)};abrir();
- const PRE='(?:(?:exptes?|expedientes?)\\b\\.?\\s*)?(?:n(?:ros?|[°º])?\\.?\\s*)?:?\\s*',CABE=new RegExp('^\\W*(?:\\d{1,3}\\s+)?(?:(?:y|e|su|sus|con|junto|agregad\\w*|acumulad\\w*|conex\\w*)\\b\\W*)*'+PRE+REX.source+'(?:\\s*(?:[,;/(]|\\by\\b|\\be\\b)+\\s*'+PRE+REX.source+')*[\\s.,;:)\\u2013\\u2014-]*','i');
- const limpio=x=>x.replace(/^\(?\d{1,3}\s*(?:[.)°º]+\s*-?|[-\u2013\u2014]\s)\s*(?=\D|$|\d+\s*-)|^[\u2022\u00b7*\u25aa]\s*/,'').replace(CABE,'').trim();
- const sumar=x=>{x=limpio(x);if(x)it.titulo=(it.titulo+' '+x).trim().slice(0,1200)};
- L.forEach(l=>{if(!l)return;const e=exps(l),pos=e.length?l.search(new RegExp(REX.source)):-1,num=/^\(?\d{1,3}\s*(?:[.)°º]+\s*-?|[-–—]\s)\s*(?=\D)/.test(l)||/^[•·*▪]\s*/.test(l);
-  if(!e.length){const c=comisDe(l);if(c.l.length&&!num&&(c.resto<4||/^\W*(reuni[oó]n|comisi[oó]n|junta|asesores)/i.test(l)&&c.resto<8)){if(r.items.length)abrir();r.cab.push(l);for(const s of c.l)if(!r.comisiones.includes(s))r.comisiones.push(s);return}
-   if(!r.items.length&&(fechaDe(l)||/^\W*(lugar|sal[oó]n|hora|fecha|d[ií]a|temario|orden del d[ií]a|reuni[oó]n|citaci[oó]n|convoca)/i.test(l)||!num)){r.cab.push(l);return}
-   if(r.items.length&&l.length<80&&/^(reunion|citacion|convocatoria)\b.*\b(asesor|diputad|conjunta)/.test(norm(l))){abrir();r.cab.push(l);return}
-   if(/^(saludos|atte|atentamente|cordialmente|quedamos a disposici)/i.test(norm(l)))fin=true;if(fin)return;
-   if(num){it={exps:[],titulo:''};r.items.push(it)}
-   return sumar(l)}
-  if(it&&(!it.exps.length&&!num&&it.titulo.length<15||/^\W*(?:y|e|agreg\w*|acumul\w*|junto con|conex[oa]s?)\b/i.test(l))){e.forEach(x=>it.exps.includes(x)||it.exps.push(x));return sumar(l)}
-  if(it&&!num&&pos>30&&l.slice(pos).replace(REX,'').length>6)return sumar(l.replace(REX,m=>m.replace(/-/g,'\u2011')));
-  fin=false;it={exps:e,titulo:''};r.items.push(it);sumar(l)});
- const v=rs.filter(x=>x.items.length||x.comisiones.length),todo=norm(t);
- return{reuniones:(v.length?v:rs).map(x=>{const c=x.cab.join('\n'),n=norm(c)||todo,du=[];const tipo=/asesor/.test(n)?'asesores':x.comisiones.length>1||/conjunta/.test(n)?'conjunta':'diputados';
-  if(!/asesor|diputad|conjunta/.test(n))du.push('El temario no dice si es de asesores o de diputados.');if(!fechaDe(c))du.push('No encontré la fecha en el encabezado.');if(!horaDe(c))du.push('No encontré la hora.');if(!x.comisiones.length)du.push('No reconocí la comisión.');if(!x.items.length)du.push('No encontré asuntos.');
-  const lu=/(?:lugar\s*:?\s*)?((?:sal[oó]n|sala|recinto|auditorio)\b[^,.;\n]*)/i.exec(c)||/lugar\s*:\s*([^\n]+)/i.exec(c);
-  return{tipo,comisiones:x.comisiones,fecha:fechaDe(c),hora:horaDe(c),lugar:lu?lu[1].trim():'',items:x.items.map(i=>({exps:i.exps,titulo:i.titulo.replace(/\u2011/g,'-')})),dudas:du}})}}
+/* Arregla lo que un «enter» de más partió: expedientes, fechas y horas. */
+function arreglar(t){t=String(t||'').replace(/\r\n?/g,'\n').replace(/[\u00a0\u2007\u202f]/g,' ').replace(/[\u200b\u00ad\ufeff]/g,'');
+ if(/\t/.test(t))t=t.replace(/(^|\t|\n)"((?:[^"\t]|"")*)"(?=\t|\n|$)/g,(m,a,b)=>/\n/.test(b)?a+b.replace(/\s*\n\s*/g,' ').replace(/""/g,'"'):m);t=t.split('\n').map(l=>/\S.*\t/.test(l.trimEnd())?l.trimEnd().split('\t').map(x=>x.trim()).join(' | '):l).join('\n');
+ t=t.replace(/(?<![\w.])(\d{1,5}) ?\| ?([A-Za-z]{1,2}) ?\| ?(20\d\d|\d\d)(?= *(?:\||\n|$))/g,'$1-$2-$3').replace(/(?<![\w.,\/-])(\d{1,5}) +([DFPJSVOL]) +(20[0-3]\d)(?!\w)/g,'$1-$2-$3');
+ t=t.replace(REX,(m,a,b,c)=>/\n/.test(m)?`${a}-${b}-${c}`:m);
+ /* «3.210-D-2026»: punto de miles, salvo que los primeros números sean la numeración 1, 2, 3… */
+ const M=/(?<![\w.])(\d{1,2})\.(\d{3})(?=\s*[-–—\/]\s*[A-Za-z]{1,2}\s*[-–—\/]\s*\d{2})/g,k=[...t.matchAll(M)].map(m=>+m[1]);if(!(k.length&&k.every((n,i)=>i?n>k[i-1]:n<3)&&(k.length>1||k[0]===1&&/^\s*2[.)]/m.test(t))))t=t.replace(M,'$1$2');else t=t.replace(M,'$1. $2');
+ return t.replace(/(?<!\d)(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})(?!\d)/g,'$1/$2/$3').replace(/(?<!\d)(\d{1,2})\s*:\s*\n?\s*([0-5]\d)(?=\s*(?:h|\n|$|\||[,.;]))/gi,'$1:$2')}
+const pegado=s=>norm(s).replace(/ /g,'');
+/* Nombres de comisión repartidos en varios renglones. */
+function unirNombres(L){const N=Object.values(S.com).map(c=>[c.nombre,pegado(c.nombre)]).filter(x=>x[1].length>9&&/\s/.test(x[0])),sin=l=>!exps(l).length&&!/\|/.test(l);
+ for(let i=0;i<L.length;i++)for(let n=2;n<6&&i+n<=L.length;n++){const v=L.slice(i,i+n);if(!v.every(sin))break;if(/^(citaci[oó]n a |convocatoria a )?reuni[oó]n (conjunta )?(de|con) (asesor|diputad)[a-z\/]+$/i.test(v.join(' '))){L.splice(i,n,v.join(' '));break}const p=pegado(v.join('')),q=N.find(([,x])=>p.includes(x)&&!pegado(v.slice(1).join('')).includes(x)&&!pegado(v.slice(0,-1).join('')).includes(x));
+  if(q){const j=v.join(' ');L.splice(i,n,norm(j).includes(norm(q[0]))?j:j+' ('+q[0]+')');n=1}}
+ return L}
+const ROL=[['exp',/^(n(ro|um|umero|os|ros)? )?(de )?(exptes?|expedientes?|exp|actuacion)\b/],['otro',/^(autor|bloque|iniciador|firmante|coautor|observaci|estado|fecha de ingreso|ingreso|giro|otros giros|tiene otros|diputad[oa] a$)/],['clase',/^(reunion|tipo de reunion|modalidad|caracter)$/],['com',/^comision(es)?( (cabecera|asesora|interviniente)s?)?$/],['fecha',/^(fecha|dia)( y hora(rio)?| de (la )?reunion)?$/],['hora',/^hora(rio)?( de .*)?$/],['lugar',/^(lugar|salon|sala)$/],['tipo',/^tipo/],['tit',/^(sumario|caratula|asunto|tema|extracto|descripcion|titulo|proyecto|objeto|texto|contenido|orden del dia)/],['n',/^(n|no|nro|num|numero|orden|item)$/]];
+const rolDe=c=>{const n=norm(c);return n&&n.length<45?ROL.find(x=>x[1].test(n))?.[0]||'':''};
+const TIPOP=/^(proy\w*\.? de )?(ley|resoluci[oó]n|declaraci[oó]n|decreto|dnu|mensaje|comunicaci[oó]n|informes?|hace consideraciones)\b[ :.-]*$/i;
+/* Lector propio: entiende renglones, renglones cortados y filas de cuadros. */
+function leerLocal(t){const L=unirNombres(arreglar(t).split('\n').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean)),rs=[];let r,it,fin=false,ult=0,pdte=false,sueltos=false,ant='',tab=null,base=[];
+ const abrir=()=>{r={cab:[],comisiones:[],items:[]};it=null;fin=pdte=false;ult=0;ant='';rs.push(r)};abrir();
+ const PRE='(?:(?:exptes?|expedientes?)\\b\\.?\\s*)?(?:n(?:ros?|[°º])?\\.?\\s*)?:?\\s*',CON='(?:y|e|su|sus|con|junto|agregad\\w*|acumulad\\w*|conex\\w*)',CABE=new RegExp('^\\W*(?:\\d{1,3}\\s+)?(?:'+CON+'\\b\\W*)*'+PRE+REX.source+'(?:\\s*(?:[,;/(]|\\by\\b|\\be\\b)+\\s*'+PRE+REX.source+')*[\\s.,;:)\\u2013\\u2014-]*','i');
+ const INI=new RegExp('^\\W*(?:\\d{1,3}\\W+)?(?:'+CON+'\\b\\W*)*'+PRE+'$','i'),NUM=/^\(?(\d{1,3})\s*(?:[.)°º]+\s*-?|[-\u2013\u2014]\s)\s*(?=\D|\d+\s*[-\u2013\u2014\/])/,VI=/^[\u2022\u00b7*\u25aa\u25cf\u25cb\u27a2\u2713\uf0b7]\s*|^-\s+/,CABT=/^(n[°º]|nro\.?|orden|exptes?\.?|expedientes?|sumario|car[aá]tula|autor(\/a|es|a)?|extracto|asunto|tipo|iniciador|bloque|giros?|comisi[oó]n(es)?)$/i,SOLO=/^\(?(\d{1,3})\s*[.)°º-]*$/,posE=l=>l.search(new RegExp(REX.source));
+ const limpio=x=>x.replace(NUM,'').replace(VI,'').replace(CABE,'').trim(),guion=x=>x.replace(REX,m=>m.replace(/-/g,'\u2011'));
+ const sumar=(x,ini)=>{if(ini)x=limpio(x);if(it&&!it.titulo)x=x.replace(/^[\s:;,.\u2013\u2014-]+/,'');if(!x)return;if(!it){r.cab.push(x);return}it.titulo=(it.titulo+' '+x).trim().slice(0,1200);ant=x};
+ const item=(e,x='',ini)=>{fin=pdte=false;ant='';it={exps:e,titulo:''};r.items.push(it);sumar(x,ini)};
+ const com=l=>{const c=comisDe(l);return c.l.length&&(c.resto<4||/^\W*(reuni[oó]n|comisi[oó]n|junta|asesores|convoca|citaci)/i.test(l)&&c.resto<8)?c:null};
+ const esTab=l=>/(^|\s)\|(\s|$)/.test(l),anuncia=i=>{for(let j=i+1;j<Math.min(L.length,i+9);j++){if(exps(L[j]).length)return false;if(fechaDe(L[j])||horaDe(L[j])||/\b(temario|orden del dia|reunion)\b/.test(norm(L[j])))return true}return false};
+ const E=L.map((l,i)=>exps(l).length&&!esTab(l)?i:-1).filter(i=>i>=0),lead=E.filter(i=>INI.test(L[i].slice(0,posE(L[i])))),conN=lead.filter(i=>NUM.test(L[i])||SOLO.test(L[i-1]||'')),enumerado=conN.length>1&&conN.length>=lead.length*.5;
+ /* una comisión suelta después de cada expediente es la columna de giros de un cuadro, no otra reunión */
+ const esGiro=i=>i>E[0]&&!exps(L[i]).length&&!esTab(L[i])&&com(L[i])?.resto===0&&!anuncia(i)&&!/\b(con|del?|las?|los|el|en|y|e|a|al|para|por|sobre|que)$/i.test(L[i-1]||'');
+ const sg=L.map((l,i)=>esGiro(i)?i:-1).filter(i=>i>=0),giro=sg.length>1&&sg.length>=lead.length*.5&&sg.at(-1)>E.at(-1)&&sg.every(i=>!L[i+1]||exps(L[i+1]).length||NUM.test(L[i+1])||SOLO.test(L[i+1])||sg.includes(i+1)||i===sg.at(-1));
+ /* en un temario numerado, otra reunión empieza otra vez desde el 1 */
+ const reinicia=i=>{for(let j=i+1;j<L.length;j++){const l=L[j],e=exps(l).length,m=e&&INI.test(l.slice(0,posE(l)))&&NUM.exec(l)||SOLO.test(l)&&exps(L[j+1]||"").length&&SOLO.exec(l);if(m)return+m[1]===1}return false};
+ const otra=i=>!enumerado||reinicia(i)||/^\W*(reuni|convoc|citaci)/i.test(L[i])&&anuncia(i);
+ function renglon(l,i,junto){const e=exps(l),pos=e.length?posE(l):-1,m=NUM.exec(l),n=m?+m[1]:0,sig=L[i+1]||'',seq=n&&(n===ult+1||n===ult+2||n===1&&l.length>12),num=VI.test(l)&&!enumerado&&!(/^-/.test(l)&&it?.exps.length&&!it.titulo)||!!m&&(pos>=0&&INI.test(l.slice(0,pos))||!!seq);
+  const s=SOLO.exec(l);if(s&&!junto){const k=+s[1];if(+(SOLO.exec(sig)||NUM.exec(sig)||[])[1]!==k&&(k===ult+1||k===1&&!r.items.length)&&(sueltos||exps(sig).length||exps(L[i+2]||'').length)){ult=k;pdte=sueltos=true;return}if(it)return sumar(l);return}
+  if(num&&n)ult=n;
+  if(!e.length){const c=!num&&com(l);
+   if(c&&r.items.length&&giro&&sg.includes(i))return;
+   if(c&&(!r.items.length||otra(i)&&(c.resto===0||/^\W*(reuni|convoc|citaci)/i.test(l)||anuncia(i)))){if(r.items.length)abrir();r.cab.push(l);for(const s of c.l)if(!r.comisiones.includes(s))r.comisiones.push(s);return}
+   if(!r.items.length&&!pdte&&(fechaDe(l)&&!num||/^\W*(lugar|sal[oó]n|hora|fecha|d[ií]a|temario|orden del d[ií]a|reuni[oó]n|citaci[oó]n|convoca)/i.test(l)||!num)){r.cab.push(l);return}
+   if(r.items.length&&otra(i)&&l.length<80&&/^(reunion|citacion|convocatoria)\b.*\b(asesor|diputad|conjunta)/.test(norm(l))){abrir();r.cab.push(l);return}
+   if(/^(saludos|atte|atentamente|cordialmente|quedamos a disposici|sin otro particular)/i.test(norm(l)))fin=true;if(fin&&!num)return;
+   if(/^p[aá]g(ina)?\.?\s*\d+( de \d+)?$/i.test(l)||r.items.length&&(CABT.test(sig)||CABT.test(L[i-1]||''))&&CABT.test(l))return;
+   if(it&&l.length<50&&/^(proyectos de|leyes|declaraciones|resoluciones|expedientes|despachos|temas|asuntos)\b/i.test(l)&&(exps(sig).length||SOLO.test(sig)||NUM.test(sig)))return;
+   if(num||pdte)return item([],l,num);return sumar(l)}
+  const pri=INI.test(l.slice(0,pos)),resto=l.slice(pos).replace(REX,'').length,nuevo=num||pdte,mas=()=>{e.forEach(x=>it.exps.includes(x)||it.exps.push(x));sumar(l,true)};
+  if(it&&!nuevo){if(it.exps.length&&(!pri&&(pos>30||resto<=6||enumerado)||pri&&it.titulo&&/\b(exptes?|expedientes?|proyectos?|n[°ºr]o?|el|los|del|al|ley)[\s.:°º]*$/i.test(ant)))return sumar(guion(l));
+   if(!it.exps.length||new RegExp('^\\W*'+CON+'\\b','i').test(l)||enumerado&&pri)return mas()}
+  item(e,l,true)}
+ /* varios expedientes escritos de corrido adentro de una celda */
+ const partir=x=>x.replace(new RegExp('\\s*(?=(?:\\(?\\b\\d{1,3}[.)°º-]+\\s+)?(?:expte\\.?\\s*)?'+REX.source+')','gi'),'\n').replace(/\n(\(?\d{1,3}[.)°º-]+)\s*\n/g,'\n$1 ').split('\n').map(y=>y.trim()).filter(Boolean);
+ function fila(l,i){const c=l.split('|').map(x=>x.trim()),hay=c.filter(Boolean),e=exps(l);if(!hay.length)return;if(tab&&tab.n!==c.length)tab=null;
+  if(!e.length&&!fechaDe(l)){const R=c.map(rolDe),k=R.filter(Boolean).length;if(k>1&&new Set(R).size>1&&k>=hay.length*.6&&hay.every(x=>x.length<45)){const pc=R.includes('com')&&(R.includes('fecha')||R.includes('hora')||!r.comisiones.length);tab={n:c.length,rol:R,reu:pc,k:''};if(pc)base=r.items.length?[]:r.cab.slice();return}}
+  const v=q=>tab?c.filter((x,j)=>tab.rol[j]===q&&x).join(' '):'';
+  if(tab?.reu){for(const q of['com','fecha','hora','lugar','clase'])if(v(q)){if(q==='com')tab.fecha=tab.hora=tab.lugar=tab.clase='';tab[q]=v(q)}const k=[tab.com,tab.fecha,tab.hora,tab.clase].join('|');
+   if(k!==tab.k){const cs=comisDe(tab.com||'').l;if(cs.length){if(r.items.length||r.comisiones.length)abrir();r.comisiones=cs;r.cab=[tab.clase&&'Reunión: '+tab.clase,tab.com,tab.fecha&&'Fecha: '+tab.fecha,tab.hora&&'Hora: '+tab.hora+(/^\d{1,2}$/.test(tab.hora)?' hs':''),tab.lugar&&'Lugar: '+tab.lugar,...base].filter(Boolean)}tab.k=k}
+   const j=c.filter((x,q)=>x&&!['com','fecha','hora','lugar','clase','otro'].includes(tab.rol[q]));if(e.length>1)partir(j.join(' ')).forEach(x=>renglon(x,i,true));else if(e.length)item(e,j.filter(x=>!SOLO.test(x)).join(' '),true);else if(j.length)item([],j.filter(x=>!SOLO.test(x)).join(' '),true);return}
+  if(!tab&&c.length===2&&rolDe(c[0])&&c[1]){const q=rolDe(c[0]);if(q==='exp'&&e.length)return item(e);if(it&&!e.length){if(q==='tit')return sumar(c[1]);if(q==='tipo')return sumar(c[1]+':');if(q==='otro')return}
+   if(!e.length&&(q==='com'||q==='clase'||!r.items.length))return renglon(q==='com'&&!/comisi/i.test(c[1])?'Comisión de '+c[1]:c[0].replace(/:$/,'')+': '+c[1],i,true);if(q==='tit'&&e.length)return partir(c[1]).forEach(x=>renglon(x,i,true))}
+  if(hay.length===1)return e.length>1?partir(hay[0]).forEach(x=>renglon(x,i,true)):renglon(hay[0],i,true);
+  if(tab&&!e.length&&!r.items.length&&!tab.rol.some(x=>x==='exp'||x==='tit'))return r.cab.push(...c.map((x,j)=>x&&(tab.rol[j]==='hora'&&/^\d{1,2}$/.test(x)?`Hora: ${x} hs`:`${tab.rol[j]}: ${x}`)).filter(Boolean));
+  const nro=c.find(x=>SOLO.test(x)),lar=l=>l.sort((a,b)=>b.length-a.length)[0]||'',ti=v('tipo')||c.find(x=>TIPOP.test(x))||'';
+  if(!e.length){const cm=com(hay.join(' '));if(!r.items.length&&!(nro&&tab)||cm&&(fechaDe(l)||horaDe(l)||anuncia(i)&&cm.resto<2))return renglon(hay.join(hay.length===2&&!/:$/.test(hay[0])?': ':' '),i,true);
+   const x=v('tit')||lar(hay.filter(x=>!SOLO.test(x)&&rolDe(x)===''));if(!x)return;if(nro&&+SOLO.exec(nro)[1]===ult+1){ult++;return item([],(ti&&ti!==x?ti.replace(/[ :.-]*$/,'')+': ':'')+x)}return it?sumar(x):undefined}
+  let ce=c.findIndex((x,j)=>tab?.rol[j]==='exp'&&exps(x).length);if(ce<0)ce=c.findIndex(x=>exps(x).length&&x.replace(REX,'').length<14);if(ce<0)ce=c.findIndex(x=>exps(x).length);
+  const ee=exps(c[ce]),den0=limpio(c[ce].replace(NUM,'')),dentro=/[a-z]{3}/.test(norm(den0.replace(REX,'')).replace(/\b(agreg\w*|acum\w*|conex\w*|junto|con|sus?|exptes?|expedientes?|nros?)\b/g,''))?den0:'',tt=v('tit')||(dentro.length>14?'':lar(c.filter((x,j)=>x&&j!==ce&&x!==ti&&!SOLO.test(x)&&!(comisDe(x).l.length&&!comisDe(x).resto)&&tab?.rol[j]!=='otro'))),x=[dentro.length>2&&!dentro.match(/^[\W\d]*$/)?dentro:'',tt].filter(Boolean).join(' ');
+  if(nro)ult=+SOLO.exec(nro)[1];if(it&&it.exps.length&&ee.every(q=>it.exps.includes(q)))return it.titulo.includes(tt)?undefined:sumar(tt);
+  item(ee,(ti&&!norm(x).startsWith(norm(ti))?ti.replace(/[ :.-]*$/,'')+': ':'')+guion(x))}
+ L.forEach((l,i)=>{if(esTab(l))fila(l,i);else{tab=null;renglon(l,i)}});
+ const v=rs.filter(x=>x.items.length||x.comisiones.length),todo=norm(t),MD='\\d{1,2}(?:º|°)?\\s+de\\s+(?:'+MESES.join('|')+'|setiembre)(?:\\s+(?:de\\s+|del\\s+)?\\d{4})?';
+ const sale=(v.length?v:rs).map(x=>{const cb=[];for(const l of x.cab){const p=cb.at(-1);if(p&&/\b(lugar|sal[oó]n|sala)\b[^,.;]{0,30}$/i.test(p)&&l.length<30&&!/[:|]|\d{1,2}[:\/]|\b(fecha|hora|temario|orden|expedientes?|expte|sumario|reuni[oó]n|comisi[oó]n|d[ií]a)\b/i.test(l)&&!comisDe(l).l.length)cb[cb.length-1]+=' '+l;else cb.push(l)}
+  const c=cb.join('\n'),n=norm(c)||todo,du=[],sinE=c.replace(new RegExp('buenos aires\\W+(?:a los\\s+)?(?:\\w+\\s+)?'+MD,'gi'),' '),fe=fechaDe(sinE)||fechaDe(c),ho=horaDe(sinE);
+  const ds=/reunion (?:conjunta )?(?:de |con |para )?(?:la comision de |los |las )?(asesor|diputad)/.exec(n)?.[1],as=/asesor/.test(n),di=/diputad/.test(n),tipo=(ds?ds==='asesor':as)?'asesores':x.comisiones.length>1||/conjunta/.test(n)?'conjunta':'diputados';
+  if(!/asesor|diputad|conjunta/.test(n))du.push('El temario no dice si es de asesores o de diputados.');else if(as&&di)du.push('El encabezado nombra a asesores y a diputados: revisá el tipo.');if(!fe)du.push('No encontré la fecha en el encabezado.');if(!ho)du.push('No encontré la hora.');if(!x.comisiones.length)du.push('No reconocí la comisión.');if(!x.items.length)du.push('No encontré asuntos.');
+  const sT=x.items.filter(i=>i.exps.length&&!i.titulo).length;if(sT)du.push(`${sT} asunto${sT>1?'s quedaron':' quedó'} sin texto.`);
+  const lu=/(?:lugar\s*:?\s*)?((?:sal[oó]n|sala|recinto|auditorio)\b(?:(?!\b(?:fecha|hora|comisi[oó]n|temario|d[ií]a)\b)[^,.;|\n])*)/i.exec(c)||/lugar\s*:\s*([^\n|]+)/i.exec(c);
+  return{tipo,comisiones:x.comisiones,fecha:fe,hora:ho,lugar:lu?lu[1].replace(/\s+a las?\s*$/i,'').trim():'',items:x.items.map(i=>({exps:i.exps,titulo:i.titulo.replace(/\u2011/g,'-').trim()})),dudas:du}});
+ /* una fecha general arriba vale para las comisiones que siguen */
+ const g=sale[0];sale.forEach((x,i)=>{if(!i||x.fecha||!g.fecha)return;const q=/no dice si|fecha en el enc|la hora/;if(x.dudas.some(d=>/no dice si/.test(d))&&g.tipo==='asesores')x.tipo='asesores';x.fecha=g.fecha;x.hora=x.hora||g.hora;x.lugar=x.lugar||g.lugar;x.dudas=[...x.dudas.filter(d=>!q.test(d)),'Tomé el tipo, la fecha y la hora del encabezado general.']});
+ return{reuniones:sale}}
 async function aJpeg(b){const m=await createImageBitmap(b),k=Math.min(1,2000/Math.max(m.width,m.height)),c=document.createElement('canvas');c.width=m.width*k;c.height=m.height*k;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(m,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.88).split(',')[1]}
 async function leer(imgs){const t=dr.texto.trim();if(!t&&!imgs?.length){error='Pegá el temario o elegí un archivo.';return pintar()}
  error='';let r=null;const av=[];
@@ -385,24 +498,35 @@ async function guardarNota(id){clearTimeout(nt[id]);if(!(id in borr)||!db||!list
  estado();const s=$('ns-'+id);if(s)s.textContent=pieNota(id)}
 const pieNota=id=>id in borr?'Guardando…':S.not[id]?`Guardado el ${S.not[id].cuando}`:'Se guarda solo mientras escribís';
 const cajaNota=(id,t,c)=>`<div class="nota ${c||''}"><div class="fila e" style="margin-bottom:10px"><label for="nota-${id}" style="font-size:${c?15:18}px;font-weight:800">${t}</label><span class="fila"><small id="ns-${id}">${esc(pieNota(id))}</small><button class="b s" data-a="sello" data-id="${id}">+ Hora</button></span></div><textarea id="nota-${id}" data-nota="${id}" placeholder="Quién habla, qué se acuerda, qué cambia en el texto…">${esc(textoNota(id))}</textarea></div>`;
-/* ---------- respaldo ---------- */
-const TABS=[['Reuniones',7101],['Proyectos',7102],['Tratamiento',7103],['Asistencias',7104],['Acumulado',7105],['Integrantes',7106],['Leeme',7107]].map(t=>t[0]);
+/* ---------- planilla y Excel: Reuniones, Asistencias y una pestaña por comisión ---------- */
+const TABS=['Reuniones','Asistencias'];
 const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h.toString(36)+'-'+s.length};
-function filas(solo){const R=Object.values(S.reu).filter(solo||(()=>true)).sort((a,b)=>(a.fecha+a.hora+a.id)<(b.fecha+b.hora+b.id)?-1:1),o={},corte=t=>t.length>49000?t.slice(0,48900)+' […sigue en la página]':t,nota=id=>corte(S.not[id]?.texto||'');
- o.Reuniones=[['ID','Fecha','Hora','Tipo','Comisiones','Lugar','Estado','Citación reiterada','Integrantes','Presentes','Quórum requerido','Condición','Firmas para dictaminar','Asuntos','Anotaciones de la reunión']];
- o.Tratamiento=[['ID reunión','Fecha','Tipo','Comisiones','Orden','Expedientes','Asunto','Estado','Dictámenes y firmas','Nro de despacho','Publicación del despacho','Mayoría en el recinto','Doble lectura','Anotaciones del asunto']];
- o.Asistencias=[['ID reunión','Fecha','Tipo','Comisiones que integra','Diputado/a','Bloque','Asistencia','Hora de ingreso']];
- const tr={};
- for(const r of R){const k=vota(r)?r.comisiones.map(s=>[cc(s),calc(r,s)]):[],j=f=>k.map(([n,c])=>k.length>1?`${n}: ${f(c)}`:f(c)).join('; '),I=itemsDe(r.id);
-  o.Reuniones.push([r.id,ff(r.fecha),r.hora,TIPOS[r.tipo],r.comisiones.map(cn).join('; '),r.lugar,r.estado,r.reiterada?'Sí':'No',j(c=>c.N),j(c=>c.P),j(c=>c.q),j(c=>c.P?c.modo||'Sin quórum':''),j(c=>c.f||''),I.length,nota(r.id)]);
-  for(const i of I){const D=Object.keys(i.dict||{}).sort().map(d=>{const q=Object.values(unicos(r)).filter(m=>i.f?.[key(m.n)]===d).map(m=>m.n);return q.length?`${i.dict[d]} (${q.length}): ${q.join('; ')}`:''}).filter(Boolean).join('\n');
-   o.Tratamiento.push([r.id,ff(r.fecha),TIPOS[r.tipo],r.comisiones.map(cn).join('; '),i.orden,i.exps.join('; '),i.titulo,i.estado,D,i.desp,i.pub?ff(i.pub):'',i.may,i.doble?'Sí':'No',nota(i.id)]);
-   for(const e of i.exps)(tr[e]??=[]).push([ff(r.fecha)+' '+TIPOS[r.tipo]+' '+tits(r),i.estado])}
-  for(const[k2,m]of Object.entries(unicos(r)))o.Asistencias.push([r.id,ff(r.fecha),TIPOS[r.tipo],m.s.map(cn).join('; '),m.n,m.b,MARCA[marca(r.id,k2)]||'Sin marcar',S.asi[r.id]?.h?.[k2]||''])}
- o.Proyectos=[[...COLS,'Reuniones en que se trató','Último estado','Leído de la planilla fuente'],...Object.values(S.pro).filter(p=>!solo||tr[p.exp]).sort((a,b)=>a.exp.localeCompare(b.exp,'es',{numeric:true})).map(p=>[...(p.ok?p.c:[p.exp,...Array(9).fill('')]),(tr[p.exp]||[]).map(x=>x[0]).join('\n'),tr[p.exp]?.at(-1)?.[1]||'',p.ok?p.leido:'No figura en la planilla fuente'])];
- o.Acumulado=[['Diputado/a','Bloque','Reuniones con asistencia tomada','Presentes','Ausentes','Ausentes con aviso','Licencias','% de asistencia','Reuniones de asesores con presencia'],...acumulado().map(x=>[x.n,x.b,x.t,x.P,x.A,x.J,x.L,x.p==null?'':x.p+'%',x.as])];
- o.Integrantes=[['Comisión o junta','Diputado/a','Bloque','Cargo'],...Object.entries(S.com).sort((a,b)=>a[1].nombre.localeCompare(b[1].nombre,'es')).flatMap(([,c])=>c.miembros.map(m=>[c.nombre,m.n,m.b,m.c]))];
- o.Leeme=[['Seguimiento de comisiones, Confianza y Desarrollo'],['Esta planilla la escribe la página de seguimiento. Las pestañas Reuniones, Proyectos, Tratamiento, Asistencias, Acumulado e Integrantes se reescriben cada vez que cambia algo en la página.'],['Lo que se escriba a mano en esas pestañas se pierde en la siguiente actualización. Para notas propias, agregá otra pestaña: la página no la toca.'],['La pestaña oculta _datos es la base de datos de la página. No la edites ni la borres.'],['Los diez primeros campos de Proyectos se copian sin cambios de la planilla «Ingreso de proyectos».']];
+const nomHoja=s=>cc(s).replace(/[\[\]:*?\/\\]/g,' ').slice(0,31);
+const serie=f=>{const d=fd(f);return d?{n:Math.round((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(1899,11,30))/864e5),f:'dd/mm/yyyy'}:'Sin fecha'};
+const cayo=r=>/Suspendida|Fracasada/.test(r.estado),hecha=r=>!cayo(r)&&r.fecha<=hoy();
+const plu=(n,a,b)=>`${n} ${n===1?a:b||a+'s'}`;
+/* Cada hoja: filas; est (h encabezado, t título, s subtítulo, b banda, '' común); an anchos en píxeles; fr y fc, filas y columnas fijas; aj, columnas que ajustan el texto. */
+function hojas(solo,coms){const Q=Object.values(S.reu).filter(solo||(()=>true)).sort((a,b)=>(a.fecha+a.hora+a.id)<(b.fecha+b.hora+b.id)?-1:1),o={},corte=t=>t.length>49000?t.slice(0,48900)+' […sigue en la página]':t,nota=id=>corte(S.not[id]?.texto||''),de=s=>Q.filter(r=>r.comisiones?.includes(s));
+ const todas=Object.keys(S.com).sort((a,b)=>cn(a).localeCompare(cn(b),'es')),con=(coms||todas).filter(s=>de(s).length),C=coms||todas;
+ {const mx=Math.max(1,...C.map(s=>de(s).length)),n=(l,t)=>l.filter(r=>!t||r.tipo===t).length,F=[['Comisión','Reuniones hechas','De diputados','Conjuntas','De asesores','Última','Próxima','Suspendidas o sin quórum',...Array.from({length:mx},(_,i)=>'Fecha '+(i+1))]];
+  const li=(t,l,fe)=>{const h=l.filter(hecha),p=l.filter(r=>!cayo(r)&&r.fecha>hoy());return[t,n(h),n(h,'diputados')||'',n(h,'conjunta')||'',n(h,'asesores')||'',h.length?serie(h.at(-1).fecha):'',p.length?serie(p[0].fecha):'',l.filter(cayo).length||'',...(fe?l.map(r=>`${ff(r.fecha)} · ${TIPOS[r.tipo]}${/Suspendida/.test(r.estado)?' (suspendida)':cayo(r)?' (sin quórum)':r.fecha>hoy()?' (próxima)':''}`):[])]};
+  for(const s of C)F.push(li(cn(s),de(s),true));if(C.length>1)F.push(li('Total (una conjunta cuenta una sola vez)',Q));
+  o.Reuniones={filas:F,est:F.map((_,i)=>i?i===F.length-1&&C.length>1?'b':'':'h'),an:[350,90,90,90,90,95,95,120,...Array(mx).fill(165)],fr:1,fc:1,aj:[0]}}
+ {const G=con.map(s=>[s,de(s).filter(r=>vota(r)&&(hecha(r)||Object.values(S.asi[r.id]?.m||{}).some(Boolean)))]).filter(x=>x[1].length),mx=Math.max(1,...G.map(x=>x[1].length)),F=[['Comisión','Diputado/a','Bloque','Cargo','Presente','Ausente','Con aviso','Licencia','% de asistencia',...Array.from({length:mx},(_,i)=>'Reunión '+(i+1))]],E=['h'];
+  for(const[s,l]of G){F.push([cn(s),plu(l.length,'reunión','reuniones')+' de diputados o conjuntas','','','','','','','',...l.map(r=>serie(r.fecha))]);E.push('b');
+   const M={};for(const r of l)for(const m of plantel(r,s))M[key(m.n)]=m;const oc=m=>/^Pres/.test(m.c)?0:/^Vice/.test(m.c)?1:2;
+   for(const[k,m]of Object.entries(M).sort(([,a],[,b])=>oc(a)-oc(b)||String(a.c).localeCompare(String(b.c))||a.n.localeCompare(b.n,'es'))){const v=l.map(r=>plantel(r,s).some(x=>key(x.n)===k)?marca(r.id,k)||'?':'-'),q=x=>v.filter(y=>y===x).length,t=q('P')+q('A')+q('J')+q('L');
+    F.push([cn(s),m.n,m.b,m.c,q('P'),q('A'),q('J'),q('L'),t?{n:q('P')/t,f:'0%'}:'',...v.map(x=>({P:'Presente',A:'Ausente',J:'Con aviso',L:'Licencia','?':'Sin marcar','-':'No integraba'})[x])]);E.push('')}}
+  if(!G.length){F.push(['Todavía no hay reuniones de diputados o conjuntas con asistencia.']);E.push('s')}
+  o.Asistencias={filas:F,est:E,an:[240,210,210,120,75,75,80,75,95,...Array(mx).fill(100)],fr:1,fc:2,aj:[0]}}
+ for(const s of con){const l=de(s),h=l.filter(hecha),p=l.filter(r=>!cayo(r)&&r.fecha>hoy())[0],N=S.com[s].miembros.length,n=t=>h.filter(r=>r.tipo===t).length;
+  const F=[[cn(s)],[`${plu(h.length,'reunión hecha','reuniones hechas')}: ${n('diputados')} de diputados, ${plu(n('conjunta'),'conjunta')}, ${n('asesores')} de asesores.${p?` Próxima: ${ff(p.fecha)}.`:''} ${N} integrantes, quórum de ${Math.floor(N/2)+1}.`],['Nro Expediente','Sumario','Tipo de proyecto','Autor/a','Bloque','Estado en la comisión','Dictámenes y firmas','Anotaciones','Fecha de Ingreso','Comisión','¿Tiene otros giros?','Coautor/es','Resumen']],E=['t','s','h'];
+  for(const r of[...l].reverse()){const c=vota(r)?calc(r,s):null,u=unicos(r),pr=Object.entries(u).filter(([k])=>marca(r.id,k)==='P').map(([,m])=>m.n.split(',')[0]),ot=r.comisiones.filter(x=>x!==s).map(cn);
+   F.push([[ff(r.fecha)+(r.hora?` ${r.hora} h`:''),'Reunión '+(r.tipo==='conjunta'?'conjunta':'de '+r.tipo)+(ot.length?' con '+ot.join(' y '):''),r.lugar,r.estado,c?c.P?`${plu(c.P,'presente')} de ${c.N}: ${(c.modo||'Sin quórum').toLowerCase()}, ${plu(c.f,'firma')} para dictaminar`:'':pr.length?'Despachos presentes: '+pr.join(', '):''].filter(Boolean).join('  ·  '),'','','','','','',nota(r.id)]);E.push('b');
+   const I=itemsDe(r.id);if(!I.length){F.push(['','Sin asuntos cargados']);E.push('')}
+   for(const i of I){const D=[...Object.keys(i.dict||{}).sort().map(d=>{const q=Object.values(u).filter(m=>i.f?.[key(m.n)]===d).map(m=>m.n.split(',')[0]);return q.length?`${i.dict[d]} (${q.length}): ${q.join(', ')}`:''}),i.desp?'Despacho '+i.desp:'',i.pub?'Publicado el '+ff(i.pub):'',i.may?'Mayoría: '+i.may:'',i.doble?'Doble lectura':''].filter(Boolean).join('\n');
+    (i.exps.length?i.exps:['']).forEach((e,j)=>{const k=S.pro[e],q=k?.ok?k.c:null;F.push([q?q[0]:e||'Sin expediente',q?q[8]:i.titulo+(e?(i.titulo?' ':'')+'(no está en Ingreso de proyectos)':''),q?.[7]||'',q?.[5]||'',q?.[4]||'',i.estado,j?'':D,j?'':nota(i.id),q?.[1]||'',q?.[2]||'',q?.[3]||'',q?.[6]||'',q?corte(q[9]):'']);E.push('')})}}
+  o[nomHoja(s)]={filas:F,est:E,an:[130,380,110,140,130,150,220,320,95,150,150,150,420],fr:3,fc:0,aj:[1,3,4,5,6,7,9,10,11]}}
  return o}
 /* ---------- bajada a Excel: arma el .xlsx acá mismo, sin servicios externos ---------- */
 const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^c>>>1:c>>>1;t[n]=c>>>0}return b=>{let c=~0;for(const x of b)c=t[(c^x)&255]^c>>>8;return~c>>>0}})();
@@ -415,37 +539,38 @@ function zip(fs){const te=new TextEncoder,L=[],C=[],d=new Date;let o=0,cs=0;cons
  return new Blob([...L,...C,e],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
 const colX=n=>{let s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s};
 const xx=s=>esc(String(s).replace(/[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu,''));
-/* Los diez campos copiados van siempre como texto; las fechas y porcentajes propios, como fecha y número. */
-function hojaX(nom,F){const cab=F[0],lib=nom==='Leeme',an=cab.map((h,i)=>lib?100:Math.min(/Sumario|Resumen|Anotaciones|Asunto$|firmas/i.test(h)?60:34,Math.max(11,...F.slice(0,400).map(f=>Math.max(...String(f[i]??'').split('\n').map(x=>x.length))+3))));
- const cel=(v,i,r)=>{const ref=colX(i)+(r+1);if(v===''||v==null)return`<c r="${ref}" s="${r||lib?0:1}"/>`;
-  if((r||lib)&&typeof v==='number')return`<c r="${ref}" s="0"><v>${v}</v></c>`;
-  if(r&&!lib&&(nom!=='Proyectos'||i>9)){const d=/^(Fecha|Publicación del despacho)$/.test(cab[i])&&dma(v);if(d)return`<c r="${ref}" s="2"><v>${Math.round((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(1899,11,30))/864e5)}</v></c>`;const p=/^(\d+)%$/.exec(v);if(p)return`<c r="${ref}" s="3"><v>${p[1]/100}</v></c>`}
-  v=String(v);if(v.length>32000)v=v.slice(0,31950)+' […sigue en la página]';return`<c r="${ref}" t="inlineStr" s="${lib?r?0:4:r?0:1}"><is><t xml:space="preserve">${xx(v)}</t></is></c>`};
- const fil=F.map((f,r)=>{const n=Math.min(10,Math.max(1,...f.map((v,i)=>String(v??'').split('\n').reduce((a,x)=>a+Math.max(1,Math.ceil(x.length/(an[i]-1))),0))));return`<row r="${r+1}" ht="${!r&&!lib?Math.max(n*15,24):n*15+3}" customHeight="1">${f.map((v,i)=>cel(v,i,r)).join('')}</row>`}).join(''),fin=colX(cab.length-1)+F.length;
- return`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"${lib?' showGridLines="0"/>':`><pane ${nom==='Proyectos'?'xSplit="1" topLeftCell="B2" activePane="bottomRight"':'topLeftCell="A2" activePane="bottomLeft"'} ySplit="1" state="frozen"/></sheetView>`}</sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${an.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${fil}</sheetData>${lib?'':`<autoFilter ref="A1:${fin}"/>`}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/></worksheet>`}
-function libroX(H){const cab='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',M='http://schemas.openxmlformats.org/spreadsheetml/2006/main',D='http://schemas.openxmlformats.org/officeDocument/2006/relationships',P='http://schemas.openxmlformats.org/package/2006/',N=Object.keys(H),x='application/vnd.openxmlformats-officedocument.spreadsheetml.';
- const al='<alignment vertical="top" wrapText="1"/>',xf=(n,f,l)=>`<xf numFmtId="${n}" fontId="${f}" fillId="${l}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1">${al}</xf>`;
+/* Los campos copiados van siempre como texto; las cantidades, fechas de reunión y porcentajes, como número. */
+const MCOL={Presente:'FFDDF3D0',Ausente:'FFFADBD5','Con aviso':'FFFFF0C9',Licencia:'FFFFF0C9'};
+function estilosX(){const xs=['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'],ix={},FN={h:1,t:2,s:3,b:4,'':0},FL=['FF144037','FFE3EDE0','FFDDF3D0','FFFADBD5','FFFFF0C9'];
+ const id=(e,f,col,aj)=>{const l=e==='h'?2:e==='b'?3:col?FL.indexOf(col)+2:0,k=[FN[e],l,f||'',aj].join();if(!(k in ix)){ix[k]=xs.length;xs.push(`<xf numFmtId="${f==='0%'?9:f?164:0}" fontId="${FN[e]}" fillId="${l}" borderId="${e==='t'||e==='s'?0:1}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="${e==='h'||e==='b'?'center':'top'}"${aj?' wrapText="1"':''}/></xf>`)}return ix[k]};
+ const fo=(b,z,c)=>`<font>${b?'<b/>':''}<sz val="${z}"/><color rgb="${c}"/><name val="Calibri"/></font>`,ln=['left','right','top','bottom'].map(x=>`<${x} style="thin"><color rgb="FFD5DBD7"/></${x}>`).join('');
+ return{id,xml:()=>`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="5">${fo(0,11,'FF10211C')}${fo(1,11,'FFFFFFFF')}${fo(1,18,'FF144037')}${fo(0,11,'FF4B5B55')}${fo(1,11,'FF144037')}</fonts><fills count="${FL.length+2}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${FL.map(c=>`<fill><patternFill patternType="solid"><fgColor rgb="${c}"/><bgColor indexed="64"/></patternFill></fill>`).join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${ln}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xs.length}">${xs.join('')}</cellXfs></styleSheet>`}}
+function hojaX(H,E){const w=H.an.map(x=>Math.round(x/7)),W=H.an.length;
+ const fil=H.filas.map((f,r)=>{const e=H.est[r],lib=e==='t'||e==='s';let al=1;
+  const cs=Array.from({length:lib?f.length:W},(_,i)=>{let v=f[i];const ref=colX(i)+(r+1),aj=!lib&&(e==='h'||(e==='b'?i>0&&H.aj.includes(i):H.aj.includes(i)));
+   if(v&&typeof v==='object')return`<c r="${ref}" s="${E.id(e,v.f,null,false)}"><v>${v.n}</v></c>`;const s=E.id(e,'',e===''?MCOL[v]:null,aj);if(v===''||v==null)return`<c r="${ref}" s="${s}"/>`;if(typeof v==='number')return`<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+   v=String(v);if(v.length>32000)v=v.slice(0,31950)+' […sigue en la página]';if(aj)al=Math.max(al,v.split('\n').reduce((a,x)=>a+Math.max(1,Math.ceil(x.length/(w[i]-1))),0));return`<c r="${ref}" t="inlineStr" s="${s}"><is><t xml:space="preserve">${xx(v)}</t></is></c>`});
+  return`<row r="${r+1}" ht="${e==='t'?28:Math.min(27,al)*15+(e==='h'||e==='b'?9:4)}" customHeight="1">${cs.join('')}</row>`}).join(''),tl=colX(H.fc)+(H.fr+1);
+ return`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ${H.fc?`xSplit="${H.fc}" `:''}ySplit="${H.fr}" topLeftCell="${tl}" activePane="${H.fc?'bottomRight':'bottomLeft'}" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${w.map((x,i)=>`<col min="${i+1}" max="${i+1}" width="${x}" customWidth="1"/>`).join('')}</cols><sheetData>${fil}</sheetData>${H.fr===1?`<autoFilter ref="A1:${colX(W-1)+H.filas.length}"/>`:''}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/></worksheet>`}
+function libroX(H){const cab='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',M='http://schemas.openxmlformats.org/spreadsheetml/2006/main',D='http://schemas.openxmlformats.org/officeDocument/2006/relationships',P='http://schemas.openxmlformats.org/package/2006/',N=Object.keys(H),x='application/vnd.openxmlformats-officedocument.spreadsheetml.',E=estilosX(),X=N.map(n=>hojaX(H[n],E));
  return zip([['[Content_Types].xml',`${cab}<Types xmlns="${P}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${x}sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${x}styles+xml"/>${N.map((n,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="${x}worksheet+xml"/>`).join('')}</Types>`],
   ['_rels/.rels',`${cab}<Relationships xmlns="${P}relationships"><Relationship Id="rId1" Type="${D}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-  ['xl/workbook.xml',`${cab}<workbook xmlns="${M}" xmlns:r="${D}"><sheets>${N.map((n,i)=>`<sheet name="${xx(n)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets><definedNames>${N.map((n,i)=>n==='Leeme'?'':`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${n}'!$A$1:$${colX(H[n][0].length-1)}$${H[n].length}</definedName>`).join('')}</definedNames></workbook>`],
+  ['xl/workbook.xml',`${cab}<workbook xmlns="${M}" xmlns:r="${D}"><sheets>${N.map((n,i)=>`<sheet name="${xx(n)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets>${N.some(n=>H[n].fr===1)?`<definedNames>${N.map((n,i)=>H[n].fr===1?`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${n}'!$A$1:$${colX(H[n].an.length-1)}$${H[n].filas.length}</definedName>`:'').join('')}</definedNames>`:''}</workbook>`],
   ['xl/_rels/workbook.xml.rels',`${cab}<Relationships xmlns="${P}relationships">${N.map((n,i)=>`<Relationship Id="rId${i+1}" Type="${D}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${N.length+1}" Type="${D}/styles" Target="styles.xml"/></Relationships>`],
-  ['xl/styles.xml',`${cab}<styleSheet xmlns="${M}"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF144037"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF144037"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5">${xf(0,0,0)}${xf(0,1,2)}${xf(164,0,0)}${xf(9,0,0)}${xf(0,2,0)}</cellXfs></styleSheet>`],
-  ...N.map((n,i)=>[`xl/worksheets/sheet${i+1}.xml`,hojaX(n,H[n])])])}
-function bajar(id,com){const r=S.reu[id],f=id?x=>x.id===id:com?x=>x.comisiones?.includes(com):null,F=filas(f),que=r?`${TIPOS[r.tipo]} ${tits(r)}`:com?cc(com):'Todas las comisiones';
- if(F.Reuniones.length<2)return toast('Todavía no hay reuniones para bajar.');
- const H={};for(const t of f?TABS.slice(0,4):TABS.slice(0,6))H[t]=F[t];
- H.Leeme=[['Seguimiento de comisiones, Confianza y Desarrollo'],[`Contenido: ${que}${r?', '+ff(r.fecha):''}.`],[`Bajado el ${sello()}. Es una foto de ese momento: lo que se cambie acá no vuelve a la página.`],['Los diez primeros campos de Proyectos se copian sin cambios de la planilla fuente.']];
+  ['xl/styles.xml',E.xml()],...N.map((n,i)=>[`xl/worksheets/sheet${i+1}.xml`,X[i]])])}
+function bajar(id,com){const r=S.reu[id];if(!Object.values(S.reu).some(x=>id?x.id===id:!com||x.comisiones?.includes(com)))return toast('Todavía no hay reuniones para bajar.');
+ const H=hojas(id?x=>x.id===id:com?x=>x.comisiones?.includes(com):null,id?r.comisiones.slice(0,1):com?[com]:null);if(id)delete H.Reuniones;
  const a=document.createElement('a');a.href=URL.createObjectURL(libroX(H));a.download=`${key(r?tits(r)+' '+r.tipo:com?cc(com):'seguimiento comisiones')}-${r?r.fecha:hoy()}.xlsx`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast(`Excel listo: ${a.download}`)}
 let sinc='',sincErr='',st=null;
 function programar(ms=5000){if(!db||db.local||!vivo())return;clearTimeout(st);st=setTimeout(()=>sincronizar(),ms)}
 const vivo=()=>Object.keys(COL).every(k=>listo[k]==='ok');
 async function sincronizar(man){if(sinc||!db||db.local)return;if(!vivo()){if(man)toast('Todavía se están cargando los datos. Probá en unos segundos.');return}
  await db.sondear();if(db.pendientes())return programar();
- const F=filas(),H=Object.fromEntries(Object.entries(F).map(([k,v])=>[k,hash(JSON.stringify(v))])),prev=S.cfg.respaldo?.h||{},cam=man?TABS:TABS.filter(k=>H[k]!==prev[k]);
- if(!cam.length)return;let mio=false;
- try{sinc='Actualizando las pestañas…';sincErr='';pintar();
+ const F=hojas(),N=Object.keys(F),H=Object.fromEntries(N.map(k=>[k,hash(JSON.stringify(F[k]))])),prev=S.cfg.respaldo?.v===2?S.cfg.respaldo.h||{}:{},cam=man?N:N.filter(k=>H[k]!==prev[k]),sobra=Object.keys(prev).some(k=>!F[k]);
+ if(!cam.length&&!sobra)return;let mio=false;
+ try{sinc='Actualizando la planilla…';sincErr='';pintar();
   mio=(await api('turno',{quien:yo})).tuyo;if(!mio){if(man)toast('Otra persona está actualizando la planilla ahora mismo.');programar(20000)}
-  else{for(const k of cam)await api('tabla',{nombre:k,filas:F[k]},180000);await w('config/respaldo',S.cfg.respaldo?'update':'set',{h:H,cuando:sello()})}}
+  else{for(const k of cam)await api('hoja',{nombre:k,orden:N,...F[k]},180000);await api('visibles',{ver:N});await w('config/respaldo','set',{v:2,h:H,cuando:sello()})}}
  catch(e){sincErr=emsg(e);programar(60000)}
  if(mio)api('turno',{quien:yo,soltar:true}).catch(nada);sinc='';pintar()}
 /* ---------- vistas ---------- */
@@ -458,8 +583,8 @@ const marcar=t=>esc(t).replace(REX,m=>`<mark>${m}</mark>`);
 function vCarga(){if(!dr)dr=nuevo();
  if(ocup)return`<div class="caja" role="status"><h2>${esc(ocup)}</h2><p>Puede tardar hasta un minuto en temarios largos. No cierres la página.</p></div>`;
  const er=error?`<div class="av x" role="alert">${esc(error)}</div>`:'';
- if(dr.fase==='leer')return`<div class="tit"><h2 id="cargar">Cargar un temario</h2><button class="b s" data-a="manual">Crear reunión sin temario</button></div><div class="caja" style="margin-top:16px">${er}<label for="temario">Pegá el temario completo<textarea id="temario" rows="8" data-dr="texto" placeholder="Comisión, fecha, hora y listado de expedientes, tal como llega por mail">${esc(dr.texto)}</textarea></label><div class="fila"><label class="b" for="arch" style="display:inline-flex">Elegir archivo<input id="arch" type="file" accept=".pdf,.docx,.txt,image/*" style="position:absolute;width:1px;min-height:1px;height:1px;opacity:0;padding:0"></label><button class="b p" data-a="leer">Leer temario</button><small>PDF, Word (.docx), imagen o texto. Nada se guarda hasta que confirmes la lectura.</small></div></div>`;
- const lei=new Set(dr.reuniones.flatMap(r=>r.items.flatMap(i=>i.exps))),tx=exps(dr.texto),fal=tx.filter(e=>!lei.has(e)),sob=[...lei].filter(e=>!tx.includes(e)),nof=[...lei].filter(e=>dr.pro?.[e]&&!dr.pro[e].ok);
+ if(dr.fase==='leer')return`<div class="tit"><h2 id="cargar">Cargar un temario</h2><button class="b s" data-a="manual">Crear reunión sin temario</button></div><div class="caja" style="margin-top:16px">${er}<div class="suelta" id="suelta"><b>Adjuntá la convocatoria en PDF o Word</b><label class="b p" for="arch">Elegir archivo<input id="arch" type="file" accept=".pdf,.docx,.doc,.txt,image/*"></label><small>También podés arrastrar el archivo hasta acá. Se lee apenas lo elegís.</small></div><label for="temario">O pegá el texto o el cuadro, tal como llega por mail<textarea id="temario" rows="8" data-dr="texto" placeholder="Comisión, fecha, hora y listado de expedientes. No importa si los renglones están cortados.">${esc(dr.texto)}</textarea></label><div class="fila"><button class="b p" data-a="leer">Leer temario</button><small>Nada se guarda hasta que confirmes la lectura.</small></div></div>`;
+ const lei=new Set(dr.reuniones.flatMap(r=>r.items.flatMap(i=>i.exps))),tx=exps(arreglar(dr.texto)),fal=tx.filter(e=>!lei.has(e)),sob=[...lei].filter(e=>!tx.includes(e)),nof=[...lei].filter(e=>dr.pro?.[e]&&!dr.pro[e].ok);
  const cot=`<div class="g3">${[['Expedientes en el texto',tx.length],['Expedientes leídos',lei.size],['Encontrados en la planilla',[...lei].filter(e=>dr.pro?.[e]?.ok).length]].map(([a,b])=>`<div><div style="font-size:38px;font-weight:900;line-height:1">${b}</div><small>${a}</small></div>`).join('')}</div>`;
  return`<div class="tit"><h2 id="cargar">¿La lectura es correcta?</h2><button class="b s" data-a="volver">Volver al texto</button></div>
 <div class="caja" style="margin-top:16px">${cot}${dr.avisos.map(a=>`<div class="av">${esc(a)}</div>`).join('')}
@@ -531,7 +656,7 @@ function vReglas(){const G=[['Quórum',['Hay quórum con más de la mitad de los
  return{sh:'<div data-p="x"></div>',p:{x:`<div class="tit"><h1>Reglas que usa la página</h1></div><p style="margin-top:14px;max-width:70ch">Salen del Reglamento de la Legislatura (edición de diciembre de 2023) y de la Constitución de la Ciudad.</p>${G.map(([t,l])=>`<h2 style="margin-top:28px">${t}</h2><ul class="reg">${l.map(x=>`<li>${x}</li>`).join('')}</ul>`).join('')}`}}}
 function vResp(){const c=S.cfg.respaldo;return{sh:'<div data-p="x"></div>',p:{x:`${cxErr?vConex()+'<br>':''}<div class="tit"><h1>Excel y respaldo</h1></div><div class="caja" style="margin-top:18px">${sincErr?`<div class="av x" role="alert">${esc(sincErr)}</div>`:''}${sinc?`<div class="av" role="status">${esc(sinc)}</div>`:''}
 ${db?.local?'<h2>Estás en modo de prueba</h2><p>Lo que cargás queda solo en este navegador. Para trabajar en equipo y tener la planilla, conectá la página.</p><div class="fila"><button class="b p" data-a="desc">Conectar con el equipo</button></div>':`<h2>${c?.cuando?'Actualizado el '+esc(c.cuando):'Todavía no se hizo la primera copia'}</h2><p>Cada cambio se guarda en la planilla del equipo en el momento. Las pestañas para leer se reescriben solas unos segundos después, mientras alguien tenga la página abierta.</p><div class="fila"><button class="b p" data-a="sinc" ${sinc?'disabled':''}>Actualizar ahora</button>${info?.url?`<a class="b" href="${esc(info.url)}" target="_blank" rel="noopener">Abrir la planilla</a>`:''}<button class="b" data-a="enlace">Copiar enlace para el equipo</button><button class="b" data-a="desc">Desconectar este dispositivo</button></div>`}</div>
-<div class="caja" style="margin-top:18px"><h2>Bajar a Excel</h2><p>Un archivo .xlsx con todas las reuniones, proyectos, asuntos, asistencias y anotaciones. Para bajar solo una comisión o una reunión, usá el botón «Bajar Excel» de esa pantalla.</p><div><button class="b p" data-a="bajar">Bajar Excel completo</button></div></div><h2 style="margin-top:28px">Qué hay en cada pestaña</h2><table class="stack" style="margin-top:8px"><thead><tr><th>Pestaña</th><th>Contenido</th></tr></thead><tbody>${[['Reuniones','Fecha, tipo, comisiones, presentes, quórum, firmas necesarias y anotaciones'],['Proyectos','Los diez campos de la planilla fuente, sin cambios, y en qué reuniones se trató'],['Tratamiento','Cada asunto por reunión: estado, firmas por dictamen, despacho y anotaciones'],['Asistencias','Una fila por persona y reunión'],['Acumulado','Totales y porcentaje por diputado/a'],['Integrantes','Composición de comisiones y juntas']].map(([a,b])=>`<tr><td data-l="Pestaña"><b>${a}</b></td><td data-l="Contenido">${b}</td></tr>`).join('')}</tbody></table><p class="sub" style="margin-top:12px;max-width:70ch">Esas pestañas se reescriben desde la página, así que lo que se escriba a mano ahí se pierde. Para notas propias, agregá otra pestaña en la misma planilla.</p><p class="sub" style="margin-top:8px">Fuente de proyectos: ${info?.fuente?`<a href="${esc(info.fuente)}" target="_blank" rel="noopener">Ingreso de proyectos</a>`:'planilla «Ingreso de proyectos»'}. La página solo la lee.</p>`}}}
+<div class="caja" style="margin-top:18px"><h2>Bajar a Excel</h2><p>Un archivo .xlsx con las mismas pestañas que la planilla. Para bajar solo una comisión o una reunión, usá el botón «Bajar Excel» de esa pantalla.</p><div><button class="b p" data-a="bajar">Bajar Excel completo</button></div></div><h2 style="margin-top:28px">Qué hay en cada pestaña</h2><table class="stack" style="margin-top:8px"><thead><tr><th>Pestaña</th><th>Contenido</th></tr></thead><tbody>${[['Reuniones','Una fila por comisión: cuántas reuniones hizo, de qué tipo, la última, la próxima y todas las fechas'],['Asistencias','Cada diputado/a en cada comisión: presentes, ausentes, porcentaje y qué pasó en cada fecha'],['Una por comisión','Sus reuniones, de la más nueva a la más vieja, con los expedientes tratados, su estado, firmas, anotaciones y los diez campos de «Ingreso de proyectos». Aparece cuando la comisión tiene su primera reunión']].map(([a,b])=>`<tr><td data-l="Pestaña"><b>${a}</b></td><td data-l="Contenido">${b}</td></tr>`).join('')}</tbody></table><p class="sub" style="margin-top:12px;max-width:70ch">Las reuniones suspendidas, sin quórum o futuras no se cuentan como hechas. La asistencia es la de reuniones de diputados y conjuntas. Lo que se escriba a mano en esas pestañas se pierde: para notas propias, agregá otra pestaña en la misma planilla.</p><p class="sub" style="margin-top:8px">Fuente de proyectos: ${info?.fuente?`<a href="${esc(info.fuente)}" target="_blank" rel="noopener">Ingreso de proyectos</a>`:'planilla «Ingreso de proyectos»'}. La página solo la lee.</p>`}}}
 /* ---------- pintado ---------- */
 const ruta=()=>{const h=location.hash.slice(1);return!h||h==='cargar'?'general':h};
 let rAct='',shAct='',cache={},deuda=false;
@@ -593,13 +718,20 @@ document.addEventListener('input',e=>{const t=e.target,d=t.dataset;if(d.nota){an
  else if(t.id==='bq'){buscar=t.value;clearTimeout(bt);bt=setTimeout(pintar,200)}});
 document.addEventListener('change',e=>{const t=e.target,d=t.dataset,v=t.type==='checkbox'?t.checked:t.value;
  if(d.a==='drok')A.drok(e,d,t);
- else if(t.id==='arch'){const f=t.files[0];if(!f)return;ocup='Abriendo '+f.name+'…';error='';pintar();archivo(f).then(o=>{ocup='';dr.texto=o.texto;return leer(o.imgs)}).catch(x=>{ocup='';error=x.message||'No se pudo abrir el archivo.';pintar()})}
+ else if(t.id==='arch')tomar(t.files[0])
  else if(d.dre){const[i,j]=d.dre.split('.');dr.reuniones[i].items[j].exps=exps(v);if(v.trim()&&!exps(v).length)toast('No reconozco ese número. El formato es 1234-D-2026.');setTimeout(cotejar)}
  else if(d.drc){if(v)dr.reuniones[d.drc].comisiones.push(v);guardarBorr();pintar()}
  else if(d.it)w('tratamientos/'+d.it,'update',{[d.f]:v}).catch(nada);
  else if(d.dn)w('tratamientos/'+d.dn,'update',{dict:{[d.d]:v||'Dictamen '+d.d}}).catch(nada);
  else if(d.re){if(d.re==='fecha'&&!v)return toast('La reunión necesita una fecha.');w('reuniones/'+ruta().slice(4),'update',{[d.re]:v}).catch(nada)}
  else if(d.fi){d.fi==='com'?fcom=v:fblo=v;pintar()}});
+function tomar(f){if(!f||ocup)return;ocup='Abriendo '+f.name+'…';error='';pintar();archivo(f).then(o=>{ocup='';dr.texto=o.texto;return leer(o.imgs)}).catch(x=>{ocup='';error=x.message||'No se pudo abrir el archivo.';pintar()})}
+const conArch=e=>[...(e.dataTransfer?.types||[])].includes('Files');
+document.addEventListener('dragover',e=>{if(!conArch(e))return;e.preventDefault();$('suelta')?.classList.add('on')});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('suelta')?.classList.remove('on')});
+document.addEventListener('drop',e=>{if(!conArch(e))return;e.preventDefault();$('suelta')?.classList.remove('on');if($('suelta'))tomar(e.dataTransfer.files[0]);else toast('Para cargar un temario, andá a «General y carga».')});
+/* un cuadro pegado desde Word o el mail conserva sus filas y celdas */
+document.addEventListener('paste',e=>{const t=e.target;if(t.id!=='temario')return;const h=e.clipboardData?.getData('text/html')||'';if(!/<table\b/i.test(h))return;const x=deHtml(h);if(!x)return;e.preventDefault();t.setRangeText(x,t.selectionStart,t.selectionEnd,'end');dr.texto=t.value;guardarBorr()});
 document.addEventListener('focusout',e=>{if(e.target.dataset?.nota)guardarNota(e.target.dataset.nota);setTimeout(()=>{if(deuda){deuda=false;pintar()}},60)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const k in borr)guardarNota(k)});
 document.addEventListener('focusin',e=>{const i=e.target.dataset?.nota;if(i&&!(i in borr))visto(i,e.target.value)});
