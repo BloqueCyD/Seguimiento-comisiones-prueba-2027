@@ -742,10 +742,10 @@ const yo='v'+Math.random().toString(36).slice(2);
 function start(){dr=LS.get('cd-temario')||nuevo();borr=LS.get('cd-notas')||{};if(dr.fase==='revisar'&&!dr.reuniones.length)dr=nuevo();pintar();if(!CX)return;
  db=crearBase();if(!db.local)api('info').then(i=>{info=i;pronto()},nada);let semilla=false;
  for(const[k,c]of Object.entries(COL))db.collection(c).onSnapshot(q=>{S[k]=Object.fromEntries(q.docs.map(d=>[d.id,d.data()]));if(k==='reu')for(const i in S.reu)S.reu[i]={...S.reu[i],id:i};
-  listo[k]=q.metadata.fromCache?listo[k]||'copia':'ok';
+  const antes=vivo();listo[k]=q.metadata.fromCache?listo[k]||'copia':'ok';
   if(k==='com'&&listo.com==='ok'&&!q.docs.length&&!semilla){semilla=true;for(const[s,x]of Object.entries(JSON.parse($('composicion').textContent)))db.doc('comisiones/'+s).set({...x,siFalta:true})}
   if(vivo())for(const n in borr)if(!nt[n])nt[n]=setTimeout(()=>guardarNota(n),50);
-  if(k!=='cfg')programar();pronto()})}
+  if(k!=='cfg'||!antes)programar();pronto()})}
 start();
 }
 </script>
