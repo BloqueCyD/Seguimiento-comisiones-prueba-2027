@@ -305,9 +305,14 @@ const vConex=()=>`<div class="tit"><h1>Conectar con el equipo</h1></div>${cxErr?
 /* ---------- planilla de proyectos ---------- */
 const emsg=e=>e?.message||'No se pudo completar la operación.';
 async function traer(lista){const q=[...new Set(lista)],o={};for(let i=0;i<q.length;i+=300){const l=q.slice(i,i+300),r=await api('traer',{exps:l,cols:COLS},120000);if(r.aviso)toast(r.aviso);
- for(const e of l){const f=r.filas[e];o[e]=f?{exp:e,ok:true,c:f.c,fila:f.fila,leido:sello(),de:f.de||'',...(f.rep>1?{rep:f.rep}:{})}:{exp:e,ok:false,c:[],leido:sello()}}}return o}
+ for(const e of l){const f=r.filas[e];if(f&&!f.c[4])f.c[4]=bloqueDe(e,f.c[5]);o[e]=f?{exp:e,ok:true,c:f.c,fila:f.fila,leido:sello(),de:f.de||'',...(f.rep>1?{rep:f.rep}:{})}:{exp:e,ok:false,c:[],leido:sello()}}}return o}
 async function guardarPro(o){for(const[e,p]of Object.entries(o)){const v=S.pro[e];if(!p.ok&&v?.ok)continue;if(v&&JSON.stringify(v.c)===JSON.stringify(p.c)&&v.ok===p.ok&&p.ok)continue;await w('proyectos/'+e,'set',p)}}
-/* ---------- lectura de temarios ---------- */
+/* Bloque según el autor, para los proyectos que llegan sin ese dato. Primero los integrantes actuales; después, quienes ya no están o figuran de otra forma. */
+const SIGLA={'fuerza por buenos aires':'FxBA','union por la patria':'FxBA','confianza y desarrollo':'C+D','la libertad avanza':'LLA','vamos por mas':'VxM','ciudadanos unidos ucr':'UCR','ucr evolucion':'UCR','transformacion':'Transf'},
+ AUTORES=Object.fromEntries(Object.entries({'FxBA':'daer,dezaille,o dezaille,valdes,montenegro v,montenegro victoria,santoro l,santoro leandro,tiesso,geminiain,geminiani,niera,mochi,penafort,la blunda,bielli,freire,gonzalez','C+D':'mendez,ferarrio,larreta,rodriguez larreta,tagliaferri,alifraco,nagata,ocana,ferrario','LLA':'reta,fleitas,montenegro l,montenegro lucia,fernandez,rey','UCR':'lapena,parry,suarez,mollard,crucitta,loupias,thourte','VxM':'cingolani,ferrero,lopez,michielotto,reyes,romero,santoro y,santoro yamil,villafruela,wolff,figueroa,alonso,nieto','Izquierda':'barreto,biasi,d atri,martin,solano','Transf':'casielles','Bloque República':'marra'}).flatMap(([b,l])=>l.split(',').map(a=>[a,b])));
+function bloqueDe(e,autor){const a=norm(autor);if(!a)return'';if(!/-D-/.test(e))return'OTRO';if(AUTORES[a])return AUTORES[a];
+ const b=new Set(Object.values(S.com).flatMap(c=>c.miembros||[]).filter(m=>{const[ap,no='']=m.n.split(','),p=norm(ap);return a===p||a===norm(m.n)||a===norm(no+' '+ap)||a===p+' '+norm(no)[0]}).map(m=>m.b));
+ return b.size===1?SIGLA[norm([...b][0])]||(/izq|trabajadores/i.test([...b][0])?'Izquierda':[...b][0]):AUTORES[norm(String(autor).split(',')[0])]||''}/* ---------- lectura de temarios ---------- */
 const script=u=>new Promise((s,n)=>{if(document.querySelector(`script[src="${u}"]`))return s();const e=document.createElement('script');e.src=u;e.onload=s;e.onerror=()=>{e.remove();n({message:'No se pudo cargar el lector de archivos.'})};document.head.append(e)});
 const CDN='https://cdnjs.cloudflare.com/ajax/libs/';
 /* Los cuadros (Word, PDF, mail) se pasan a texto con una fila por renglón y las celdas separadas por «|»,
