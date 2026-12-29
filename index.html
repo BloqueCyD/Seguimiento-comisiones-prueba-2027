@@ -145,7 +145,7 @@ const BLOQUE='Confianza y Desarrollo';
 const COLS=['Nro Expediente','Fecha de Ingreso','Comisión','¿Tiene otros giros?','Bloque','Autor/a','Coautor/es','Tipo de proyecto','Sumario','Resumen'];
 const TIPOS={asesores:'Asesores',diputados:'Diputados',conjunta:'Conjunta'};
 const ESTR=['Convocada','En curso','Realizada','Fracasada por falta de quórum','Suspendida'];
-const ESTI=['Pendiente','En tratamiento','Pasa a reunión de diputados','Vuelve a asesores','Pospuesto','Despachado','A archivo'];
+const ESTI=['Pendiente','Pasa','No pasa'];
 const MARCA={P:'Presente',A:'Ausente'};
 const MAY=['','Simple','Absoluta: 31 votos (art. 81 CCABA)','Dos tercios: 40 votos (art. 82 CCABA)'];
 const NAV=[['general','General y carga'],['asistencias','Asistencias'],['proyectos','Proyectos'],['bloque','El bloque'],['reglas','Reglas'],['respaldo','Excel y respaldo']];
@@ -221,7 +221,7 @@ function firmas(r,it,s){const M=plantel(r,s),c=calc(r,s),D=Object.keys(it.dict||
 function plazos(it,p){const o=[],i=dma(p?.c?.[1]),tp=norm(p?.c?.[7]),h=new Date;
  if(i){const v=mas(i,120),n=Math.round((fd(hoy())-v)/864e5);o.push(`120 días corridos desde el ingreso: ${ff(v)}${n>0?`, vencido hace ${n} días`:`, quedan ${-n}`} (art. 157).`);
   if(/dnu|necesidad/.test(tp))o.push(`DNU, 20 días para despachar: ${ff(mas(i,20))} (art. 158 del Reglamento y art. 91 CCABA).`);
-  const a=i.getFullYear(),d=it.estado==='Despachado';if(/ley/.test(tp))o.push(`Conserva estado parlamentario por el año de ingreso y el siguiente: ${a} y ${a+1} (art. 161 bis).`);else if(/resol|declar/.test(tp))o.push(`Conserva estado parlamentario durante ${d?`${a} y, por estar despachado, ${a+1}`:a} (art. 161 bis).`)}
+  const a=i.getFullYear(),d=it.estado==='Despachado'||it.estado==='Pasa'&&S.reu[it.reunion]?.tipo!=='asesores';if(/ley/.test(tp))o.push(`Conserva estado parlamentario por el año de ingreso y el siguiente: ${a} y ${a+1} (art. 161 bis).`);else if(/resol|declar/.test(tp))o.push(`Conserva estado parlamentario durante ${d?`${a} y, por estar despachado, ${a+1}`:a} (art. 161 bis).`)}
  const pu=fd(it.pub);if(pu)o.push(`Observaciones hasta el ${ff(habiles(pu,7))}: 7 días hábiles, sin descontar feriados (art. 169).`);
  return o}
 function acumulado(com,blo){const o={};
@@ -556,7 +556,7 @@ function hojas(solo,coms){const Q=Object.values(S.reu).filter(solo||(()=>true)).
    F.push([[ff(r.fecha)+(r.hora?` ${r.hora} h`:''),'Reunión '+(r.tipo==='conjunta'?'conjunta':'de '+r.tipo)+(ot.length?' con '+ot.join(' y '):''),r.lugar,r.estado,c?c.P?`${plu(c.P,'presente')} de ${c.N}: ${(c.modo||'Sin quórum').toLowerCase()}, ${plu(c.f,'firma')} para dictaminar`:'':pr.length?'Despachos presentes: '+pr.join(', '):''].filter(Boolean).join('  ·  '),'','','','','','',nota(r.id)]);E.push('b');
    const I=itemsDe(r.id);if(!I.length){F.push(['','Sin asuntos cargados']);E.push('')}
    for(const i of I){const D=[...Object.keys(i.dict||{}).sort().map(d=>{const q=Object.values(u).filter(m=>i.f?.[key(m.n)]===d).map(m=>m.n.split(',')[0]);return q.length?`${i.dict[d]} (${q.length}): ${q.join(', ')}`:''}),i.desp?'Despacho '+i.desp:'',i.pub?'Publicado el '+ff(i.pub):'',i.may?'Mayoría: '+i.may:'',i.doble?'Doble lectura':''].filter(Boolean).join('\n');
-    (i.exps.length?i.exps:['']).forEach((e,j)=>{const k=S.pro[e],q=k?.ok?k.c:null;F.push([q?q[0]:e||'Sin expediente',q?q[8]:i.titulo+(e?(i.titulo?' ':'')+'(no está en Ingreso de proyectos)':''),q?.[7]||'',q?.[5]||'',q?.[4]||'',i.estado,j?'':D,j?'':nota(i.id),q?.[1]||'',q?.[2]||'',q?.[3]||'',q?.[6]||'',q?corte(q[9]):'']);E.push('')})}}
+    (i.exps.length?i.exps:['']).forEach((e,j)=>{const k=S.pro[e],q=k?.ok?k.c:null;F.push([q?q[0]:e||'Sin expediente',q?q[8]:i.titulo+(e?(i.titulo?' ':'')+'(no está en las planillas de proyectos)':''),q?.[7]||'',q?.[5]||'',q?.[4]||'',i.estado,j?'':D,j?'':nota(i.id),q?.[1]||'',q?.[2]||'',q?.[3]||'',q?.[6]||'',q?corte(q[9]):'']);E.push('')})}}
   o[nomHoja(s)]={filas:F,est:E,an:[130,380,110,140,130,150,220,320,95,150,150,150,420],fr:3,fc:0,aj:[1,3,4,5,6,7,9,10,11]}}
  return o}
 /* ---------- bajada a Excel: arma el .xlsx acá mismo, sin servicios externos ---------- */
@@ -652,7 +652,7 @@ const ficha=(e,d)=>{const p=S.pro[e];if(!p?.ok)return`<div class="pry" style="pa
  return`<details class="pry" data-d="${d}" ${abierto.has(d)?'open':''}><summary><b class="exp">${esc(e)}</b> ${esc(p.c[8])}<span class="rs">${p.c[9]?`<b>Resumen.</b> ${esc(p.c[9])}`:'Sin resumen cargado.'}</span></summary><dl>${COLS.map((c,i)=>`<dt>${esc(c)}</dt><dd>${esc(p.c[i])||'<span class="sub">Vacío en la planilla</span>'}</dd>`).join('')}</dl><div class="fila" style="padding:0 14px 14px"><button class="b s" data-a="reb" data-e="${esc(e)}">Actualizar desde la planilla</button><small>Copiado el ${esc(p.leido)} de «${esc(p.de||'Ingreso de proyectos')}», fila ${p.fila}</small></div></details>`};
 function vItem(r,i){const v=vota(r),pz=i.exps.flatMap(e=>plazos(i,S.pro[e]).map(x=>i.exps.length>1?e+': '+x:x)),act=i.dict?.[dic[i.id]]?dic[i.id]:Object.keys(i.dict||{A:1}).sort()[0];
  const fs=v?r.comisiones.map(s=>[s,firmas(r,i,s)]):[];
- return`<article class="item"><div class="fila e"><h3>${i.orden}. ${esc(i.exps.join(', ')||'Asunto sin expediente')}</h3><label class="fila" style="font-weight:400">Estado <select id="ie-${i.id}" data-it="${i.id}" data-f="estado" style="width:auto">${op(ESTI,i.estado)}</select></label></div>${i.titulo?`<p>${esc(i.titulo)}</p>`:''}
+ return`<article class="item"><div class="fila e"><h3>${i.orden}. ${esc(i.exps.join(', ')||'Asunto sin expediente')}</h3><label class="fila" style="font-weight:400">Estado <select id="ie-${i.id}" data-it="${i.id}" data-f="estado" style="width:auto">${op(ESTI.includes(i.estado)?ESTI:[...ESTI,i.estado],i.estado)}</select></label></div>${i.titulo?`<p>${esc(i.titulo)}</p>`:''}
 ${i.exps.map(e=>ficha(e,'f-'+i.id+e)).join('')}${cajaNota(i.id,'Anotaciones sobre este asunto','c')}
 ${v?`<details class="pry" data-d="d-${i.id}" ${abierto.has('d-'+i.id)?'open':''}><summary><b>Firmas y dictamen.</b> ${fs.map(([s,x])=>`${r.comisiones.length>1?esc(cc(s))+': ':''}${esc(x.tx)}`).join(' ')}</summary><div style="padding:0 14px 14px;display:grid;gap:14px">
 <div class="fila"><span>Firmando:</span>${Object.entries(i.dict||{}).sort().map(([d,n])=>`<button class="b s ${d===act?'on':''}" id="dx-${i.id}-${d}" aria-pressed="${d===act}" data-a="dx" data-i="${i.id}" data-d="${d}">${esc(n)}: ${Object.values(i.f||{}).filter(x=>x===d).length}</button>`).join('')}<button class="b s" data-a="dx+" data-i="${i.id}">Otro dictamen</button></div>
