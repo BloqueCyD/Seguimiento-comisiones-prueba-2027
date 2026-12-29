@@ -413,6 +413,17 @@ function alDerecho(L){const E=L.map((l,i)=>exps(l).length?i:-1).filter(i=>i>=0);
   const tt=[...L.slice(h+1,i).filter(l=>!EXTRA.test(l)),L[i].slice(0,m.index)].join(' ').replace(/^\W*\(?\d{1,3}\s*[.)°º-]+\s*/,'').replace(/\s+/g,' ').trim();
   o.push(exps(m[0]).join(', ')+' - '+tt.replace(REX,x=>x.replace(/[-–—\/]/g,'\u2011')));a=i+1}
  return[...o,...L.slice(a)]}
+/* «Viernes 4/12» o «4 de diciembre», sin año: lo toma de la fecha de la nota, y si no hay, del año en curso. */
+const DSEM=['domingo','lunes','martes','miercoles','jueves','viernes','sabado'];
+function fechaCorta(s,ref){const n=String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(),D='(?:('+DSEM.join('|')+')\\s*,?\\s*(?:el\\s+)?(?:dia\\s+)?|\\b(?:dia|fecha)\\s*:?\\s*)',m=new RegExp(D+'(\\d{1,2})\\s*[\\/.-]\\s*(\\d{1,2})(?![\\d\\/.:-]*\\d)').exec(n)||new RegExp(D+'(\\d{1,2})\\s+de\\s+('+MESES.join('|')+'|setiembre)\\b').exec(n);if(!m)return'';
+ const d=+m[2],me=/\d/.test(m[3])?+m[3]:m[3]==='setiembre'?9:MESES.indexOf(m[3])+1;if(!d||d>31||!me||me>12)return'';const b=ref||hoy(),a=+b.slice(0,4),f=y=>y+'-'+dos(me)+'-'+dos(d),ds=y=>DSEM[new Date(y,me-1,d).getDay()]===m[1];
+ if(m[1]&&!ds(a)&&ds(a+1)&&me<3)return f(a+1);return ref&&f(a)<ref&&me<3&&+b.slice(5,7)>10?f(a+1):f(a)}
+/* Un documento es una sola reunión: la firma, el pie o una segunda mención de la comisión no abren otra. */
+function unaSola(l){if(l.length<2)return l;const p=l.find(x=>x.items?.length)||l[0],o={...p,items:l.flatMap(x=>x.items||[]),dudas:[...(p.dudas||[])]};
+ for(const x of l){if(!(o.comisiones||[]).length)o.comisiones=x.comisiones||[];for(const k of['fecha','hora','lugar'])if(!o[k])o[k]=x[k]||''}
+ const otras=[...new Set(l.filter(x=>x!==p&&x.items?.length).flatMap(x=>x.comisiones||[]))].filter(s=>!o.comisiones.includes(s)),fs=[...new Set(l.filter(x=>x.items?.length&&x.fecha).map(x=>x.fecha))];
+ if(otras.length||fs.length>1)o.dudas.push('El texto parece traer más de una citación'+(otras.length?' (también nombra a '+otras.map(s=>S.com[s]?.nombre||s).join(', ')+')':'')+'. Junté todo en una sola reunión: si son dos, cargalas por separado.');
+ if(o.items.length)o.dudas=o.dudas.filter(d=>d!=='No encontré asuntos.');return[o]}
 /* Lector propio: entiende renglones, renglones cortados y filas de cuadros. */
 function leerLocal(t){const L=alDerecho(unirNombres(arreglar(t).split('\n').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean)).filter((l,i,z)=>!(EXTRA.test(l)&&!exps(l).length&&z.slice(0,i).some(y=>exps(y).length)))),rs=[];let r,it,fin=false,ult=0,pdte=false,sueltos=false,ant='',tab=null,base=[];
  const abrir=()=>{r={cab:[],comisiones:[],items:[]};it=null;fin=pdte=false;ult=0;ant='';rs.push(r)};abrir();
@@ -468,15 +479,15 @@ function leerLocal(t){const L=alDerecho(unirNombres(arreglar(t).split('\n').map(
  L.forEach((l,i)=>{if(esTab(l))fila(l,i);else{tab=null;renglon(l,i)}});
  const v=rs.filter(x=>x.items.length||x.comisiones.length),todo=norm(t),MD='\\d{1,2}(?:º|°)?\\s+de\\s+(?:'+MESES.join('|')+'|setiembre)(?:\\s+(?:de\\s+|del\\s+)?\\d{4})?';
  const sale=(v.length?v:rs).map(x=>{const cb=[];for(const l of x.cab){const p=cb.at(-1);if(p&&/\b(lugar|sal[oó]n|sala)\b[^,.;]{0,30}$/i.test(p)&&l.length<30&&!/[:|]|\d{1,2}[:\/]|\b(fecha|hora|temario|orden|expedientes?|expte|sumario|reuni[oó]n|comisi[oó]n|d[ií]a)\b/i.test(l)&&!comisDe(l).l.length)cb[cb.length-1]+=' '+l;else cb.push(l)}
-  const c=cb.join('\n'),n=norm(c)||todo,du=[],sinE=c.replace(new RegExp('buenos aires\\W+(?:a los\\s+)?(?:\\w+\\s+)?'+MD,'gi'),' '),fe=fechaDe(sinE)||fechaDe(c),ho=horaDe(sinE);
+  const c=cb.join('\n'),n=norm(c)||todo,du=[],sinE=c.replace(new RegExp('buenos aires\\W+(?:a los\\s+)?(?:\\w+\\s+)?'+MD,'gi'),' '),fe=fechaDe(sinE)||fechaCorta(sinE,fechaDe(c)||fechaDe(t))||fechaDe(c),ho=horaDe(sinE);
   const ds=/reunion (?:conjunta )?(?:de |con |para )?(?:la comision de |los |las )?(asesor|diputad)/.exec(n)?.[1],as=/asesor/.test(n),di=/diputad/.test(n),tipo=(ds?ds==='asesor':as)?'asesores':x.comisiones.length>1||/conjunta/.test(n)?'conjunta':'diputados';
   if(!/asesor|diputad|conjunta/.test(n))du.push('El temario no dice si es de asesores o de diputados.');else if(as&&di)du.push('El encabezado nombra a asesores y a diputados: revisá el tipo.');if(!fe)du.push('No encontré la fecha en el encabezado.');if(!ho)du.push('No encontré la hora.');if(!x.comisiones.length)du.push('No reconocí la comisión.');if(!x.items.length)du.push('No encontré asuntos.');
   const sT=x.items.filter(i=>i.exps.length&&!i.titulo).length;if(sT)du.push(`${sT} asunto${sT>1?'s quedaron':' quedó'} sin texto.`);
   const lu=/(?:lugar\s*:?\s*)?((?:sal[oó]n|sala|recinto|auditorio)\b(?:(?!\b(?:fecha|hora|comisi[oó]n|temario|d[ií]a)\b)[^,.;|\n])*)/i.exec(c)||/lugar\s*:\s*([^\n|]+)/i.exec(c);
-  return{tipo,comisiones:x.comisiones,fecha:fe,hora:ho,lugar:lu?lu[1].replace(/\s+a las?\s*$/i,'').trim():'',items:x.items.map(i=>({exps:i.exps,titulo:i.titulo.replace(/\u2011/g,'-').trim()})),dudas:du}});
+  return{tipo,comisiones:x.comisiones,fecha:fe,hora:ho,lugar:lu?lu[1].replace(/\s+a las?\s*$/i,'').replace(/^(sal[oó]n|sala|recinto|auditorio)\s*:\s*/i,'$1 ').trim():'',items:x.items.map(i=>({exps:i.exps,titulo:i.titulo.replace(/\u2011/g,'-').trim()})),dudas:du}});
  /* una fecha general arriba vale para las comisiones que siguen */
  const g=sale[0];sale.forEach((x,i)=>{if(!i||x.fecha||!g.fecha)return;const q=/no dice si|fecha en el enc|la hora/;if(x.dudas.some(d=>/no dice si/.test(d))&&g.tipo==='asesores')x.tipo='asesores';x.fecha=g.fecha;x.hora=x.hora||g.hora;x.lugar=x.lugar||g.lugar;x.dudas=[...x.dudas.filter(d=>!q.test(d)),'Tomé el tipo, la fecha y la hora del encabezado general.']});
- return{reuniones:sale}}
+ return{reuniones:unaSola(sale)}}
 async function aJpeg(b){const m=await createImageBitmap(b),k=Math.min(1,2000/Math.max(m.width,m.height)),c=document.createElement('canvas');c.width=m.width*k;c.height=m.height*k;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(m,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.88).split(',')[1]}
 async function leer(imgs){const t=dr.texto.trim();if(!t&&!imgs?.length){error='Pegá el temario o elegí un archivo.';return pintar()}
  error='';let r=null;const av=[];
@@ -484,7 +495,7 @@ async function leer(imgs){const t=dr.texto.trim();if(!t&&!imgs?.length){error='P
   try{const q=await api('leer',{texto:t,hoy:hoy(),comisiones:Object.entries(S.com).map(([s,c])=>[s,c.nombre]),imgs:await Promise.all((imgs||[]).map(aJpeg))},300000);r=q.lectura;if(!r?.reuniones?.length)r=null;else av.push('Lectura hecha con Claude.')}catch(e){av.push('La lectura con Claude falló ('+(e.message||'sin detalle')+'): usé el lector de la página.')}}
  if(!r){if(!t){ocup='';error='Para leer imágenes hace falta activar la lectura con Claude (está en las instrucciones). Mientras tanto, pegá el texto del temario.';return pintar()}r=leerLocal(t)}
  if(imgs?.length){dr.texto=String(r.transcripcion||'');av.push('El temario se leyó desde una imagen: compará cada número de expediente con el original.')}
- dr.reuniones=r.reuniones.map(x=>({tipo:TIPOS[x.tipo]?x.tipo:'diputados',comisiones:[...new Set((x.comisiones||[]).filter(s=>S.com[s]))],fecha:fd(x.fecha)?x.fecha:'',hora:/^\d\d:\d\d$/.test(x.hora)?x.hora:'',lugar:String(x.lugar||''),dudas:(x.dudas||[]).map(String),items:(x.items||[]).map(i=>({exps:[...new Set((i.exps||[]).map(nexp).filter(Boolean))],titulo:String(i.titulo||'')}))}));
+ dr.reuniones=unaSola(r.reuniones).map(x=>({tipo:TIPOS[x.tipo]?x.tipo:'diputados',comisiones:[...new Set((x.comisiones||[]).filter(s=>S.com[s]))],fecha:fd(x.fecha)?x.fecha:'',hora:/^\d\d:\d\d$/.test(x.hora)?x.hora:'',lugar:String(x.lugar||''),dudas:(x.dudas||[]).map(String),items:(x.items||[]).map(i=>({exps:[...new Set((i.exps||[]).map(nexp).filter(Boolean))],titulo:String(i.titulo||'')}))}));
  dr.avisos=av;dr.fase='revisar';dr.ok=false;await cotejar()}
 async function cotejar(){const l=[...new Set(dr.reuniones.flatMap(r=>r.items.flatMap(i=>i.exps)))].filter(e=>!dr.pro?.[e]);dr.pro??={};dr.ef='';
  if(l.length){ocup=`Buscando ${l.length} expediente${l.length>1?'s':''} en la planilla fuente…`;pintar();try{Object.assign(dr.pro,await traer(l,true))}catch(e){dr.ef=emsg(e)}}
